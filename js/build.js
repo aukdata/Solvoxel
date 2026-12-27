@@ -8,7 +8,8 @@ const game = {
   stats: null, player: null,
 };
 
-const pondLevel = () => -0.6 - game.pondTaken / PER * 0.005;
+const pondTarget = () => STAGE.pond.level - game.pondTaken * STAGE.pond.rate;
+const pondLevel = () => STAGE.react ? game.level : pondTarget();
 
 // ----- 分解 -----
 function findTarget() {
@@ -23,12 +24,13 @@ function findTarget() {
   for (const o of game.objects) {
     if (!o.vox.length || o.sinking) continue;
     const b = o.b, cx = THREE.MathUtils.clamp(p.x + f.x * 2, b.x0 + o.off.x, b.x1 + o.off.x), cz = THREE.MathUtils.clamp(p.z + f.z * 2, b.z0 + o.off.z, b.z1 + o.off.z);
-    consider(o, o.distTo(p), cx, cz, game.player.ground === o ? 2.5 : 0);
+    consider(o, o.distTo(p), cx, cz, (game.player.ground === o ? STAGE.react ? 8 : 2.5 : 0) + (STAGE.react && lockOf(o) ? 1.5 : 0));
   }
   const g = pondGap;
-  if (Math.abs(p.y - g.level) < 3 && game.pondTaken < TUNE.pondWaterMax) {
+  if (Math.abs(p.y - (STAGE.react ? pondLevel() : g.level)) < (STAGE.react ? 4 : 3) && game.pondTaken < STAGE.pond.max) {
     const cx = THREE.MathUtils.clamp(p.x, g.x0, g.x1);
-    consider({ pond: true, name: '池の水', mat: 'water', count: Math.min(TUNE.pondScoop, TUNE.pondWaterMax - game.pondTaken) }, Math.abs(cx - p.x), cx + (cx > p.x ? 1 : -1), p.z, 3.5);
+    consider({ pond: true, name: '池の水', mat: 'water', count: Math.min(STAGE.pond.scoop, STAGE.pond.max - game.pondTaken) }, Math.abs(cx - p.x),
+      STAGE.react && cx === p.x ? cx + f.x : cx + (cx > p.x ? 1 : -1), STAGE.react && cx === p.x ? p.z + f.z : p.z, 3.5);   // 筏の上ではどちらを向いても足元の水をくめる
   }
   return best;
 }
@@ -39,9 +41,11 @@ function decompose() {
   const t = game.target, p = game.player;
   p.cast = 0.4;
   if (!t) {
-    const nearFire = p.pos.y > 5 && Math.min(Math.abs(p.pos.x - fireGap.x0), Math.abs(p.pos.x - fireGap.x1)) < TUNE.reach;
-    ui.toast(nearFire ? '溝の炎は熱すぎて触れない。松明の炎なら集められる' : '近くに分解できる物がない', 'ng'); sound.no(); return;
+    const nearFire = STAGE.react ? nearVent(p.pos) : p.pos.y > 5 && Math.min(Math.abs(p.pos.x - fireGap.x0), Math.abs(p.pos.x - fireGap.x1)) < TUNE.reach;
+    ui.toast(nearFire ? `溝の炎は熱すぎて触れない。${STAGE.react ? 'かがり火' : '松明'}の炎なら集められる` : '近くに分解できる物がない', 'ng'); sound.no(); return;
   }
+  const lock = STAGE.react && !t.pond && lockOf(t);
+  if (lock) { ui.toast(lock, 'ng'); sound.no(); return; }
   sound.break(); game.stats.broken++;
   if (t.pond) {
     game.pondTaken += t.count; gain('water', t.count);
@@ -54,7 +58,7 @@ function decompose() {
     fly.add(t.mat, x, y, z, Math.min(0.5, Math.hypot(x - p.pos.x, z - p.pos.z) * 0.035), false);
   }
   gain(t.mat, t.vox.length);
-  removeObj(t);
+  removeObj(t); if (STAGE.react) sourceGone(t);
   if (t.recipe && !game.known[t.recipe]) {
     game.known[t.recipe] = true; sound.learn(); ui.learned(t.recipe);
   } else ui.toast(`${t.name}を分解　${MATS[t.mat].name} +${t.vox.length}`);
@@ -66,6 +70,7 @@ function removeObj(o) { o.dispose(); game.objects = game.objects.filter(q => q !
 const snapZ = d => THREE.MathUtils.clamp(Math.round(game.player.pos.z - d / 2), 0, DEPTH - d);
 
 function findSite(recipe) {
+  if (STAGE.react) return findSite2(recipe);
   const p = game.player.pos, near = g => Math.min(Math.abs(p.x - g.x0), Math.abs(p.x - g.x1));
   const inGap = g => p.x > g.x0 && p.x < g.x1;
   const fail = (reason, vox) => ({ ok: false, reason, vox });
@@ -116,6 +121,7 @@ function construct() {
   if (!plan.ok) { ui.toast(plan.reason, 'ng'); sound.no(); return; }
   const mat = game.mat, recipe = game.mode;
   game.inv[mat] -= plan.need; ui.bump(mat); game.stats.built++;
+  if (STAGE.react) return construct2(plan, mat, recipe);
   const o = new VoxObj({ name: `${MATS[mat].name}の${RECIPES[recipe].name}`, mat, vox: plan.vox, recipe, gap: plan.gap ?? null, kind: plan.kind ?? recipe, built: true, appear: 0.45 });
   game.objects.push(o);
   if (o.kind === 'raft') { o.afloat = true; o.off.y = pondLevel() + 0.8; o.move = { x: 0, y: 0 }; o.vx = 0; o.lonely = 0; o.b0 = o.b; }
@@ -151,6 +157,7 @@ function ignite(o, msg) {
 // ----- 毎tickの物体更新 -----
 let fireCheck = 0;
 function tickObjects(dt) {
+  if (STAGE.react) return tickReact(dt);
   const pl = game.player;
   for (const o of [...game.objects]) {
     o.age += dt;
@@ -187,6 +194,7 @@ function tickRaft(o, dt) {
     const on = pl.ground === o;
     if (on) {
       if (o.lonely > 0.9 || !o.dir) o.dir = Math.abs(o.off.x - L) < 0.05 ? 1 : Math.abs(o.off.x - R) < 0.05 ? -1 : (o.dir || 1);
+      if (STAGE.react) o.dir = pl.side;                 // ステージ2の筏は、乗って向いた方へ進む
       o.lonely = 0; o.ride = (o.ride || 0) + dt;
     } else {
       o.lonely += dt;
@@ -214,7 +222,7 @@ const ghost = {
     this.mesh.visible = this.box.visible = !!plan;
     if (plan) {
       this.mesh.material.opacity = 0.72 + Math.sin(t * 5) * 0.14;
-      this.mesh.count = plan.vox.length;
+      this.mesh.count = plan.vox.length; this.mesh.position.y = plan.oy || 0;
       const b = { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9, z0: 1e9, z1: -1e9 };
       plan.vox.forEach(([x, y, z], i) => {
         this.mesh.setMatrixAt(i, tmpM.makeScale(VS, VS, VS).setPosition(x + VS / 2, y + VS / 2 + 0.02, z + VS / 2));
@@ -223,10 +231,10 @@ const ghost = {
         b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x + VS); b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y + VS); b.z0 = Math.min(b.z0, z); b.z1 = Math.max(b.z1, z + VS);
       });
       this.mesh.instanceMatrix.needsUpdate = true; this.mesh.instanceColor.needsUpdate = true;
-      setFrame(this.box, b, null); this.box.material.color.set(plan.ok ? 0x8df0b4 : 0xff5fae);
+      setFrame(this.box, b, tmpV.set(0, plan.oy || 0, 0)); this.box.material.color.set(plan.ok ? 0x8df0b4 : 0xff5fae);
     }
     const o = game.target;
-    this.target.visible = !!o && !o.pond && !plan;
+    this.target.visible = !!o && !o.pond && !plan && !(STAGE.react && lockOf(o));
     if (this.target.visible) setFrame(this.target, o.b, o.off);
   },
 };

@@ -7,10 +7,11 @@ let resetArmed = 0;
 function resetGame() {
   for (const o of game.objects) o.dispose();
   fly.list.length = 0;
-  Object.assign(game, { objects: [], inv: { wood: 0, stone: 0, water: 0, fire: 0 }, known: {}, pondTaken: 0, mode: null, plan: null, target: null,
+  Object.assign(game, { objects: [], inv: { wood: 0, stone: 0, water: 0, fire: 0, gold: 0 }, known: Object.fromEntries(STAGE.known.map(r => [r, true])), pondTaken: 0, mode: null, plan: null, target: null,
     mat: 'wood', time: 0, started: false, cleared: false, respawning: 0, zone: 0,
     stats: { broken: 0, built: 0, falls: 0, zoneTime: [0, 0, 0, 0], stairs: null, lastBridge: null } });
   game.objects = STAGE.objects().map(o => new VoxObj(o));
+  if (STAGE.react) resetReact();
   game.player.reset(); ui.reset(); $('fade').classList.remove('on');
   snapCamera = true;
 }
@@ -30,8 +31,8 @@ addEventListener('keydown', e => {
   else if (c === 'KeyE') act('break');
   else if (c === 'KeyF' || c === 'Enter') act('build');
   else if (c === 'KeyX' || c === 'Escape') act('cancel');
-  else if (c === 'KeyQ') act('mat', MAT_ORDER[(MAT_ORDER.indexOf(game.mat) + (e.shiftKey ? 3 : 1)) % 4]);
-  else if (/^(Digit|Numpad)[123]$/.test(c)) act('recipe', RECIPE_ORDER[c.slice(-1) - 1]);
+  else if (c === 'KeyQ') act('mat', MAT_ORDER[(MAT_ORDER.indexOf(game.mat) + (e.shiftKey ? MAT_ORDER.length - 1 : 1)) % MAT_ORDER.length]);
+  else if (/^(Digit|Numpad)[123]$/.test(c) && RECIPE_ORDER[c.slice(-1) - 1]) act('recipe', RECIPE_ORDER[c.slice(-1) - 1]);
 });
 
 // キーボードとタッチで共通の操作
@@ -110,7 +111,7 @@ function tick(dt) {
   tickObjects(dt);
   if (game.respawning) {
     if ((game.respawning -= dt) <= 0.25 && $('fade').classList.contains('on')) {
-      p.copy(pl.safe); pl.vy = 0; pl.carry = 0; pl.ground = null; $('fade').classList.remove('on');
+      p.copy(STAGE.react ? dryPlace(pl.safe) : pl.safe); pl.vy = 0; pl.carry = 0; pl.ground = null; $('fade').classList.remove('on');
     }
     if (game.respawning <= 0) game.respawning = 0; else return;
   }
@@ -120,11 +121,13 @@ function tick(dt) {
   input.jumpHeld = k.has('Space') || input.touchJump;
   pl.tick(dt, input);
 
-  if (p.x > fireGap.x0 && p.x < fireGap.x1 && p.y < fireGap.level - 1.6 && p.y > 2) respawn('炎の溝に落ちた！ ふちから再開');
+  if (STAGE.react && reactHazard(p)) { /* 炎か洞くつの水に触れた */ }
+  else if (fireGap && p.x > fireGap.x0 && p.x < fireGap.x1 && p.y < fireGap.level - 1.6 && p.y > 2) respawn('炎の溝に落ちた！ ふちから再開');
   else if (p.x > pondGap.x0 && p.x < pondGap.x1 && p.y < pondLevel() - 1.6) respawn('池に落ちた！ 岸から再開');
-  else if (p.y < -7) respawn('溝に落ちた！ ふちから再開');
+  else if (p.y < STAGE.killY(p.x)) respawn('溝に落ちた！ ふちから再開');
 
   let z = 0; STAGE.zones.forEach(([x], i) => { if (p.x >= x) z = i; });
+  if (STAGE.react && p.y < STAGE.cave.top) z = Math.min(z, 2);     // 洞くつは池の区間
   if (z > game.zone && pl.grounded) { game.zone = z; ui.toast(STAGE.zones[z][1], '', 2600); }
   if (!game.cleared) game.stats.zoneTime[game.zone] += dt;
   if (!game.cleared && p.x > STAGE.goalX && pl.grounded) { game.cleared = true; game.mode = null; pl.face.x = 0; pl.face.z = 1; pl.moving = false; sound.clear(); ui.clear(); }
@@ -136,8 +139,8 @@ let snapCamera = true;
 function moveCamera(dt) {
   const tall = camera.aspect < 1, p = game.player.pos, k = snapCamera ? 1 : 1 - Math.exp(-dt * 5);
   cam.x += (THREE.MathUtils.clamp(p.x + (tall ? 2 : 3), tall ? 7 : 14, STAGE.end - (tall ? 5 : 12)) - cam.x) * k;
-  const base = game.player.grounded ? p.y : Math.max(Math.min(p.y, cam.y), 0);
-  cam.y += (Math.max(0, base) - cam.y) * (snapCamera ? 1 : 1 - Math.exp(-dt * 3.5));
+  const base = game.player.grounded ? p.y : Math.max(Math.min(p.y, cam.y), STAGE.minY);
+  cam.y += (Math.max(STAGE.minY, base) - cam.y) * (snapCamera ? 1 : 1 - Math.exp(-dt * 3.5));
   cam.z += (6 + (p.z - 6) * 0.25 - cam.z) * k;
   cam.back += ((game.mode ? 5 : 0) - cam.back) * k;
   snapCamera = false;
@@ -157,6 +160,7 @@ function frame(now) {
   fly.update(dt, game.player.pos);
   game.player.draw(dt, clock);
   drawHazards(clock, pondLevel());
+  if (STAGE.react) drawReact(clock);
   ghost.draw(clock);
   moveCamera(dt);
   renderer.render(scene, camera);

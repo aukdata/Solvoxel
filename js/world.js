@@ -39,6 +39,8 @@ const voxMat = {
   stone: new THREE.MeshLambertMaterial({ color: 0xffffff }),
   water: new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.82, emissive: 0x0a3a80, emissiveIntensity: 0.5 }),
   fire:  new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  gold:  new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x7a4a00, emissiveIntensity: 0.6 }),
+  ice:   new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, emissive: 0x3a7a90, emissiveIntensity: 0.5 }),
 };
 const hash = (x, y, z) => { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5; return s - Math.floor(s); };
 function voxColor(mat, x, y, z, out) {
@@ -50,7 +52,7 @@ function voxColor(mat, x, y, z, out) {
 
 // ----- 地形(分解できない) -----
 const solids = [];   // {x0,x1,y0,y1,z0,z1}
-function addSolid(x0, x1, y0, y1, z0, z1) { solids.push({ x0, x1, y0, y1, z0, z1, obj: null }); }
+function addSolid(x0, x1, y0, y1, z0, z1) { const s = { x0, x1, y0, y1, z0, z1, obj: null }; solids.push(s); return s; }
 
 function gridTexture(base, line) {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -92,22 +94,26 @@ const pondGap = STAGE.gaps.find(g => g.kind === 'pond');
 const fireGap = STAGE.gaps.find(g => g.kind === 'fire');
 const HAZ_W = 10 / VS, HAZ = HAZ_W * DEPTH / VS;   // 溝の炎の柱
 let pondMesh, hazardFlames, fireLight, goalSpin;
+const metal = new THREE.MeshLambertMaterial({ color: 0x3a3358 });
+const goldTrim = new THREE.MeshLambertMaterial({ color: 0xe9b93c });
 
 (function buildTerrain() {
-  for (const [x0, x1, h] of STAGE.land) {
-    terrainBox(x0, x1, -40, h - 0.6, 0, DEPTH, matSoil, matSoil);
-    terrainBox(x0, x1, h - 0.6, h, 0, DEPTH, matGrass, matGrass);
-    addSolid(x0, x1, -40, h, 0, DEPTH);
+  for (const [x0, x1, h, z0 = 0, z1 = DEPTH, y0 = -40] of STAGE.land) {
+    terrainBox(x0, x1, y0, h - 0.6, z0, z1, matSoil, matSoil);
+    terrainBox(x0, x1, h - 0.6, h, z0, z1, matGrass, matGrass);
+    addSolid(x0, x1, y0, h, z0, z1);
   }
   const dark = new THREE.MeshLambertMaterial({ color: 0x2b2344 });
   for (const g of STAGE.gaps) if (g.kind === 'pit') plainBox(g.x0, g.x1, -40, -8, 0, DEPTH, dark);
 
   // 池
-  plainBox(pondGap.x0, pondGap.x1, -40, -6, 0, DEPTH, matSoil);
-  pondMesh = plainBox(pondGap.x0, pondGap.x1, -6, -0.6, 0.02, DEPTH - 0.02,
+  const pb = STAGE.pond.bottom;
+  plainBox(pondGap.x0, pondGap.x1, -40, pb, 0, DEPTH, matSoil);
+  pondMesh = plainBox(pondGap.x0, pondGap.x1, 0, 1, 0.02, DEPTH - 0.02,
     new THREE.MeshLambertMaterial({ color: 0x2f86ea, transparent: true, opacity: 0.72 }));
 
   // 炎の溝
+  if (fireGap) {
   plainBox(fireGap.x0, fireGap.x1, -40, 3, 0, DEPTH, new THREE.MeshBasicMaterial({ color: 0x7a1410 }));
   hazardFlames = new THREE.InstancedMesh(cubeGeo, voxMat.fire, HAZ);
   hazardFlames.frustumCulled = false;
@@ -116,33 +122,33 @@ let pondMesh, hazardFlames, fireLight, goalSpin;
   fireLight = new THREE.PointLight(0xff6a2a, 130, 34, 1.7);
   fireLight.position.set((fireGap.x0 + fireGap.x1) / 2, 8, 7);
   scene.add(fireLight);
+  }
 
   // 松明の台座・泉のふち(分解できない暗い金属)
-  const metal = new THREE.MeshLambertMaterial({ color: 0x3a3358 });
-  const gold = new THREE.MeshLambertMaterial({ color: 0xe9b93c });
-  for (const [x, z] of STAGE.torches) {
-    plainBox(x + 0.6, x + 2.4, 7, 8.5, z + 0.6, z + 2.4, metal).castShadow = true;
-    plainBox(x, x + 3, 8.5, 9, z, z + 3, gold).castShadow = true;
-    addSolid(x, x + 3, 7, 9, z, z + 3);
+  const gold = goldTrim;
+  for (const [x, z, y, w] of STAGE.torches) {
+    plainBox(x + 0.6, x + w - 0.6, y, y + 1.5, z + 0.6, z + w - 0.6, metal).castShadow = true;
+    plainBox(x, x + w, y + 1.5, y + 2, z, z + w, gold).castShadow = true;
+    addSolid(x, x + w, y, y + 2, z, z + w);
   }
-  const s = STAGE.spring;
-  for (const [a, b, c, d] of [[s.x - 1, s.x, s.z - 1, s.z + s.d + 1], [s.x + s.w, s.x + s.w + 1, s.z - 1, s.z + s.d + 1],
+  for (const s of STAGE.springs) for (const [a, b, c, d] of [[s.x - 1, s.x, s.z - 1, s.z + s.d + 1], [s.x + s.w, s.x + s.w + 1, s.z - 1, s.z + s.d + 1],
     [s.x, s.x + s.w, s.z - 1, s.z], [s.x, s.x + s.w, s.z + s.d, s.z + s.d + 1]]) {
-    plainBox(a, b, 7, 7.9, c, d, metal).castShadow = true;
-    addSolid(a, b, 7, 7.9, c, d);
+    plainBox(a, b, s.y, s.y + 0.9, c, d, metal).castShadow = true;
+    addSolid(a, b, s.y, s.y + 0.9, c, d);
   }
 
   // ゴール
-  const gx = STAGE.goalX;
-  for (const z of [2.5, 8.5]) { plainBox(gx, gx + 1, 7, 14, z, z + 1, gold).castShadow = true; }
-  plainBox(gx - 0.2, gx + 1.2, 14, 15.2, 1.8, 10.2, gold).castShadow = true;
+  const gx = STAGE.goalX, gy = STAGE.goalY;
+  for (const z of [2.5, 8.5]) { plainBox(gx, gx + 1, gy, gy + 7, z, z + 1, gold).castShadow = true; }
+  plainBox(gx - 0.2, gx + 1.2, gy + 7, gy + 8.2, 1.8, 10.2, gold).castShadow = true;
   goalSpin = new THREE.Mesh(new THREE.OctahedronGeometry(1.4), new THREE.MeshLambertMaterial({ color: 0xffe07a, emissive: 0xb07a10 }));
-  goalSpin.position.set(gx + 0.5, 11.5, 6);
+  goalSpin.position.set(gx + 0.5, gy + 4.5, 6);
   scene.add(goalSpin);
 
   // 背景(素材の4色とまぎれない色だけを使う)
   const deco = [];
-  for (const [x0, x1, h] of STAGE.land) for (let x = x0; x < x1; x += VS) {
+  const open = STAGE.land.filter(l => !STAGE.cave || l[2] !== STAGE.cave.floor);   // 洞くつの床には茂みを置かない
+  for (const [x0, x1, h] of open) for (let x = x0; x < x1; x += VS) {
     const n = Math.round((1 + hash(Math.floor(x / 1.5), 1, 1) * 1.6 + hash(x, 1, 1) * 0.6) / VS);
     for (let y = 0; y < n; y++) deco.push([x + VS / 2, h + (y + 0.5) * VS, -0.5 - hash(x, y, 2) * 0.5, 0x58a868]);
   }
@@ -152,7 +158,7 @@ let pondMesh, hazardFlames, fireLight, goalSpin;
     bush.setColorAt(i, tmpC.set(c).offsetHSL(0, 0, (hash(x, y, 9) - 0.5) * 0.08));
   });
   bush.receiveShadow = true; bush.frustumCulled = false; scene.add(bush);
-  for (const [x0, x1, h] of STAGE.land) terrainBox(x0, x1, -40, h, -2, 0, matGrass, matSoil);
+  for (const [x0, x1, h] of open) terrainBox(x0, x1, -40, h, -2, 0, matGrass, matSoil);
 
   const hill = new THREE.MeshLambertMaterial({ color: 0x9fd3b4 }), cloud = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x8899aa });
   for (let i = 0; i < 26; i++) {
@@ -168,16 +174,16 @@ let pondMesh, hazardFlames, fireLight, goalSpin;
 // ----- 分解できる / 構築した物体 -----
 let nextOrder = 0;
 class VoxObj {
-  constructor({ name, mat, vox, recipe = null, gap = null, solid = true, built = false, kind = null, appear = 0 }) {
-    Object.assign(this, { name, mat, recipe, gap, solid, built, kind, appear });
-    this.id = nextOrder++;
+  constructor({ name, mat, vox, lock = null, frozen = false, fixed = false, source = false, tree = false, recipe = null, gap = null, solid = true, built = false, kind = null, appear = 0 }) {
+    Object.assign(this, { lock, frozen, fixed, source, tree, name, mat, recipe, gap, solid, built, kind, appear });
+    this.id = nextOrder++; this.def = arguments[0]; this.vy = 0; this.hot = 0;
     this.age = 0;
     this.off = new THREE.Vector3();
     this.vox = vox.map(([x, y, z], i) => ({ x, y, z, i, die: Infinity }));
     this.total = vox.length;
     this.mesh = new THREE.InstancedMesh(cubeGeo, voxMat[mat], vox.length);
     this.mesh.frustumCulled = false;
-    this.mesh.castShadow = mat !== 'fire' && mat !== 'water';
+    this.mesh.castShadow = mat !== 'fire' && mat !== 'water' && mat !== 'ice';
     this.mesh.receiveShadow = mat !== 'fire';
     scene.add(this.mesh);
     this.refresh();
@@ -198,8 +204,8 @@ class VoxObj {
     this.mesh.position.copy(this.off);
     const appearing = this.age < this.appear + 0.3;
     const shaky = this.vox.length && this.vox[0].die < Infinity;
-    if (!this.dirty && !appearing && !shaky && this.mat !== 'fire') return;
-    this.dirty = appearing || shaky;
+    if (!this.dirty && !appearing && !shaky && !this.hot && this.mat !== 'fire') return;
+    this.dirty = appearing || shaky || !!this.hot;
     this.vox.forEach((v, i) => {
       let s = VS, dy = 0;
       if (this.appear) s = VS * THREE.MathUtils.clamp((this.age - this.appear * v.i / this.total) / 0.22, 0.001, 1);
@@ -208,9 +214,10 @@ class VoxObj {
       if (this.mat === 'fire') s *= 0.9 + Math.sin(t * 9 + v.i * 1.7) * 0.12;
       tmpM.compose(tmpV.set(v.x + VS / 2, v.y + VS / 2 + dy, v.z + VS / 2), NOROT, tmpS.set(s, s, s));
       this.mesh.setMatrixAt(i, tmpM);
+      if (v.lit) this.mesh.setColorAt(i, voxColor(Math.sin(t * 14 + v.i * 2.3) > -0.6 ? 'fire' : 'wood', v.i, 0, 0, tmpC));
       if (this.burning) this.mesh.setColorAt(i, voxColor(Math.sin(t * 14 + v.i * 2.3) > -0.3 ? 'fire' : 'wood', v.i, 0, 0, tmpC));
     });
-    if (this.burning) this.mesh.instanceColor.needsUpdate = true;
+    if (this.burning || this.hot) this.mesh.instanceColor.needsUpdate = true;
     this.mesh.instanceMatrix.needsUpdate = true;
   }
   distTo(p) {            // 一番近いボクセルまでの距離(体の中心から)
@@ -265,15 +272,14 @@ const fly = {
 };
 
 function drawHazards(t, pondLevel) {
-  for (let i = 0; i < HAZ; i++) {
+  if (fireGap) for (let i = 0; i < HAZ; i++) {
     const x = i % HAZ_W, z = Math.floor(i / HAZ_W), h = 1.2 + Math.sin(t * 5 + i * 2.1) * 0.55 + hash(x, 0, z) * 0.7;
     hazardFlames.setMatrixAt(i, tmpM.compose(tmpV.set(fireGap.x0 + (x + 0.5) * VS, 3 + h / 2, (z + 0.5) * VS), NOROT, tmpS.set(VS, h, VS)));
   }
-  hazardFlames.instanceMatrix.needsUpdate = true;
-  fireLight.intensity = 130 + Math.sin(t * 11) * 20;
-  const h = pondLevel + 6;
-  pondMesh.scale.y = h / 5.4; pondMesh.position.y = -6 + h / 2;
-  goalSpin.rotation.y = t * 1.5; goalSpin.position.y = 11.5 + Math.sin(t * 2) * 0.4;
+  if (fireGap) { hazardFlames.instanceMatrix.needsUpdate = true; fireLight.intensity = 130 + Math.sin(t * 11) * 20; }
+  const pb = STAGE.pond.bottom, h = pondLevel - pb;
+  pondMesh.scale.y = h; pondMesh.position.y = pb + h / 2;
+  goalSpin.rotation.y = t * 1.5; goalSpin.position.y = STAGE.goalY + 4.5 + Math.sin(t * 2) * 0.4;
 }
 
 // ----- 効果音(合成) -----

@@ -42,6 +42,8 @@ const ui = {
   set(id, html) { if (this.cache[id] !== html) { this.cache[id] = html; $(id).innerHTML = html; } },
   init() {
     drawLogo();
+    document.body.classList.toggle('five', MAT_ORDER.length > 4);
+    $('stages').innerHTML = stageLinks();
     $('mats').innerHTML = MAT_ORDER.map(m => `<div class="mat" id="m-${m}">${matIcon(m)}<b></b></div>`).join('');
     $('recipes').innerHTML = RECIPE_ORDER.map(r => `<div class="rec" id="r-${r}"></div>`).join('');
   },
@@ -69,7 +71,8 @@ const ui = {
       this.set('r-' + r, `<kbd>${R.key}</kbd>${k ? `${R.name}<small>${R.desc}</small>` : '？？？<small>実物を分解すると覚える</small>'}`);
       $('r-' + r).classList.toggle('locked', !k); $('r-' + r).classList.toggle('sel', game.mode === r);
     }
-    $('title').classList.toggle('off', game.player.pos.x > 9);   // 歩き出したら題名を消す
+    const walked = game.player.pos.x > 9 || !!game.mode;
+    $('title').classList.toggle('off', walked); $('stages').hidden = walked || game.cleared;   // 歩き出したら題名を消す
     const plan = game.plan, b = $('build');
     b.hidden = !plan;
     if (plan) {
@@ -83,16 +86,18 @@ const ui = {
     const t = game.target, el = $('target');
     el.hidden = !t || !!plan || game.cleared;
     if (!el.hidden) {
-      this.set('target', `<kbd>E</kbd>${t.name}を分解　${MATS[t.mat].name}×${t.pond ? t.count : t.vox.length}`);
+      const lock = STAGE.react && !t.pond && lockOf(t);
+      el.classList.toggle('locked', !!lock);
+      this.set('target', lock ? `${t.name}：${lock}` : `<kbd>E</kbd>${t.name}を分解　${MATS[t.mat].name}×${t.pond ? t.count : t.vox.length}`);
       const p = game.player.pos;
-      if (t.pond) tmpV.set(THREE.MathUtils.clamp(p.x, pondGap.x0 + 2, pondGap.x1 - 2), -1, p.z + 2);
+      if (t.pond) tmpV.set(THREE.MathUtils.clamp(p.x, pondGap.x0 + 2, pondGap.x1 - 2), pondLevel() - 0.4, p.z + 2);
       else tmpV.set(THREE.MathUtils.clamp(p.x, t.b.x0 + t.off.x + 1, t.b.x1 + t.off.x - 1), t.b.y0 + t.off.y, t.b.z1 + t.off.z);
       tmpV.project(camera);
       const x = THREE.MathUtils.clamp((tmpV.x + 1) / 2 * innerWidth, 130, innerWidth - 130), y = Math.min((1 - tmpV.y) / 2 * innerHeight, innerHeight - 60);
       el.style.transform = `translate(${x}px,${y}px) translate(-50%,8px)`;
     }
     this.set('zone', STAGE.zones[game.zone][1]);
-    this.set('goalText', plainKeys(objective()));
+    this.set('goalText', plainKeys(STAGE.react ? objective2() : objective()));
     const act = $('tAct');
     act.textContent = plan ? '構築' : '分解';
     act.className = plan ? (plan.ok ? 'on' : 'ng') : t ? 'on' : '';
@@ -102,13 +107,15 @@ const ui = {
     const s = game.stats, f = t => `${Math.floor(t / 60)}分${String(Math.floor(t % 60)).padStart(2, '0')}秒`;
     const name = m => m ? MATS[m].name : '－';
     $('clear').hidden = false;
-    $('clear').innerHTML = `<h1>コースクリア！</h1><p>Solvoxel　クリアタイム ${f(game.time)}</p><table>
+    $('clear').innerHTML = `<h1>コースクリア！</h1><p>ステージ${STAGE_NO}　クリアタイム ${f(game.time)}</p><table>
       ${STAGE.zones.map((z, i) => `<tr><td>${z[1]}</td><td>${f(s.zoneTime[i])}</td></tr>`).join('')}
       <tr><td>分解 / 構築 / 落下</td><td>${s.broken}回 / ${s.built}回 / ${s.falls}回</td></tr>
-      <tr><td>階段 / 最後の橋の素材</td><td>${name(s.stairs)} / ${name(s.lastBridge)}</td></tr></table>
-      <p style="margin:16px 0 0"><button id="again">もう一度遊ぶ</button>　<kbd>R</kbd></p>`;
+      ${STAGE.react ? '' : `<tr><td>階段 / 最後の橋の素材</td><td>${name(s.stairs)} / ${name(s.lastBridge)}</td></tr>`}</table>
+      <p style="margin:16px 0 0"><button id="again">もう一度遊ぶ</button>　<kbd>R</kbd></p><div class="stages">${stageLinks()}</div>`;
   },
 };
+
+const stageLinks = () => [1, 2].map(n => `<a href="?stage=${n}"${n === STAGE_NO ? ' class="now"' : ''}>ステージ${n}</a>`).join('');
 
 function objective() {
   const p = game.player.pos, k = game.known, x = p.x;

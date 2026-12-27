@@ -7,7 +7,7 @@ class Player {
   constructor() {
     this.pos = new THREE.Vector3();
     this.safe = new THREE.Vector3();
-    this.face = { x: 1, z: 0 };
+    this.face = { x: 1, z: 0 }; this.side = 1;
     this.model = this.makeModel();
     scene.add(this.model);
     this.reset();
@@ -15,7 +15,7 @@ class Player {
   reset() {
     this.pos.set(...STAGE.start); this.safe.copy(this.pos);
     this.vy = 0; this.carry = 0; this.grounded = false; this.ground = null; this.air = 0; this.jumpBuf = 0;
-    this.face.x = 1; this.face.z = 0; this.walk = 0; this.drawY = this.pos.y; this.cast = 0;
+    this.face.x = 1; this.face.z = 0; this.side = 1; this.walk = 0; this.drawY = this.pos.y; this.cast = 0;
   }
   makeModel() {
     const g = new THREE.Group(), L = c => new THREE.MeshLambertMaterial({ color: c });
@@ -57,9 +57,11 @@ class Player {
     const p = this.pos;
     if (this.ground) {                                  // 動く筏に運ばれる
       const m = this.ground.move; if (m) { p.x += m.x; p.y += m.y; }
+      if (m && STAGE.react) keepOffRoof(p);
     }
     let ix = input.x, iz = input.z; const n = Math.hypot(ix, iz);
     if (n > 0) { this.face.x = ix / n; this.face.z = iz / n; this.walk += dt * 13 * Math.min(1, n); }
+    if (Math.abs(ix) > 0.3) this.side = Math.sign(ix);
     if (n > 1) { ix /= n; iz /= n; }                    // スティックを浅く倒すとゆっくり歩く
     this.moving = n > 0;
     this.tryMove((ix * TUNE.speed + (this.grounded ? 0 : this.carry)) * dt, 0);
@@ -90,7 +92,7 @@ class Player {
 
     if (this.grounded && !this.ground) {                // 地形の上だけを復帰地点にする
       const L = STAGE.land.find(l => p.x >= l[0] && p.x <= l[1] && Math.abs(p.y - l[2]) < 0.1);
-      if (L) this.safe.set(THREE.MathUtils.clamp(p.x, L[0] + 2.5, L[1] - 2.5), L[2], p.z);
+      if (L) this.safe.set(L[1] - L[0] < 5 ? (L[0] + L[1]) / 2 : THREE.MathUtils.clamp(p.x, L[0] + 2.5, L[1] - 2.5), L[2], THREE.MathUtils.clamp(p.z, (L[3] ?? 0) + HALF, (L[4] ?? DEPTH) - HALF));
     }
     this.cast = Math.max(0, this.cast - dt);
   }
