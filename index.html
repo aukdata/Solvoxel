@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ソルボクセル（Solvoxel）</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud">
+  <section id="mats" aria-label="所持素材"></section>
+  <section id="recipes" aria-label="覚えたレシピ"></section>
+  <div id="objective"><b id="zone"></b><span id="goalText"></span></div>
+  <section id="keys">
+    <div><kbd>WASD</kbd><kbd>矢印</kbd> 移動</div>
+    <div><kbd>Space</kbd> ジャンプ</div>
+    <div><kbd>E</kbd> 分解</div>
+    <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> レシピ選択</div>
+    <div><kbd>Q</kbd> 素材切り替え</div>
+    <div><kbd>F</kbd> 構築　<kbd>X</kbd><kbd>Esc</kbd> キャンセル</div>
+    <div><kbd>R</kbd>2回 リセット</div>
+    <div><kbd>H</kbd> 操作表示　<kbd>M</kbd> 音</div>
+  </section>
+  <section id="build" hidden></section>
+  <div id="target" hidden></div>
+  <div id="title"><b>ソルボクセル</b><span>Solvoxel</span></div>
+  <div id="toasts" aria-live="polite"></div>
+  <div id="fade"></div>
+  <section id="clear" hidden></section>
+</div>
+<script src="js/lib/three.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/world.js"></script>
+<script src="js/player.js"></script>
+<script src="js/build.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
