@@ -26,11 +26,14 @@ function buildFlow() {
       const n = id(x, j, z); if (!solid[n] && j > 0 && solid[n - NX * NZ]) visit(n, d ^ 1, 1);
     });
   };
-  // 1) 奈落まで流れ出せるマス
+  // 1) 奈落まで流れ出せるマス。水たまりができたら、そこへ流れ込めるマスも加えて繰り返す(高い所の窪みも見つかる)
   const voids = []; for (let c = 0; c < NX * NZ; c++) if (!solid[c]) { voids.push(c); esc[c] = 1; }
-  for (let q = [...voids]; q.length;) feeders(q.pop(), n => { if (!esc[n]) { esc[n] = 1; q.push(n); } });
+  const spread = from => { for (const q = [...from]; q.length;) feeders(q.pop(), n => { if (!esc[n]) { esc[n] = 1; q.push(n); } }); };
+  spread(voids);
   // 2) 流れ出せないマスのつながり=窪み。あふれる高さより下が水たまりになる
-  const seen = new Uint8Array(N), wet = [];
+  const wet = [];
+  for (let more = true; more;) {
+  const seen = new Uint8Array(N), fresh = []; more = false;
   for (let s = 0; s < N; s++) if (!solid[s] && !esc[s] && !seen[s]) {
     const part = [s]; let spill = NY; seen[s] = 1;
     for (let h = 0; h < part.length; h++) {
@@ -41,9 +44,12 @@ function buildFlow() {
     }
     const cells = part.filter(c => pos(c)[1] < spill); if (!cells.length) continue;
     const P = { layers: new Array(NY).fill(0), amount: 0, level: 0, cap: Math.floor(cells.length / SWELL), rects: [], spill: Y0 + spill * VS };
-    for (const c of cells) { pool[c] = flow.pools.length; P.layers[pos(c)[1]]++; wet.push(c); }
+    for (const c of cells) { pool[c] = flow.pools.length; P.layers[pos(c)[1]]++; fresh.push(c); }
     P.rects = rectsOf(cells, pos).map(([a, b, c, d, y0, y1]) => ({ x0: a * VS, x1: b * VS, z0: c * VS, z1: d * VS, y0: Y0 + y0 * VS, y1: Y0 + y1 * VS }));
-    flow.pools.push(P);
+    flow.pools.push(P); more = true;
+  }
+  for (const c of fresh) { esc[c] = 1; wet.push(c); }
+  spread(fresh);
   }
   // 3) 奈落と水たまりから逆にたどり、各マスの流れる向きを決める(横の移動が少ない方が近い)
   let now = [...voids, ...wet]; const done = new Uint8Array(N); for (const c of now) done[c] = 1;

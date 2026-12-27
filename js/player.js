@@ -55,7 +55,7 @@ class Player {
   }
   tick(dt, input) {
     const p = this.pos;
-    if (this.ground) {                                  // 動く筏に運ばれる
+    if (this.ground) {                                  // 動く物に運ばれる
       const m = this.ground.move; if (m) { p.x += m.x; p.y += m.y; }
     }
     let ix = input.x, iz = input.z; const n = Math.hypot(ix, iz);

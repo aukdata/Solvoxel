@@ -7,11 +7,11 @@ let resetArmed = 0;
 function resetGame() {
   for (const o of game.objects) o.dispose();
   fly.list.length = 0;
-  Object.assign(game, { objects: [], inv: { wood: 0, stone: 0, water: 0, fire: 0, gold: 0 }, known: Object.fromEntries(STAGE.known.map(r => [r, true])), pondTaken: 0, mode: null, plan: null, target: null,
-    mat: 'wood', time: 0, started: false, cleared: false, respawning: 0, zone: 0,
+  Object.assign(game, { objects: [], inv: { wood: 0, stone: 0, water: 0, fire: 0, gold: 0 }, known: Object.fromEntries(STAGE.known.map(r => [r, true])), mode: null, plan: null, target: null,
+    mat: 'wood', time: 0, cleared: false, over: false, respawning: 0, zone: 0,
     stats: { broken: 0, built: 0, falls: 0, zoneTime: [0, 0, 0, 0], stairs: null, lastBridge: null } });
   game.objects = STAGE.objects().map(o => new VoxObj(o));
-  if (STAGE.react) resetReact();
+  resetReact();
   game.player.reset(); ui.reset(); $('fade').classList.remove('on');
   snapCamera = true;
 }
@@ -39,11 +39,11 @@ addEventListener('keydown', e => {
 function act(name, arg) {
   if (name === 'sound') { sound.on = !sound.on; $('tSound').classList.toggle('mute', !sound.on); ui.toast(sound.on ? '音 オン' : '音 オフ'); return; }
   if (name === 'reset') {
-    if (game.cleared || resetArmed > 0) { resetArmed = 0; resetGame(); ui.toast('最初からやり直し'); }
+    if (game.cleared || game.over || resetArmed > 0) { resetArmed = 0; resetGame(); ui.toast('最初からやり直し'); }
     else { resetArmed = 2; ui.toast(isTouch() ? 'もう一度押すと最初からやり直す' : 'もう一度 [R] で最初からやり直す', 'ng', 2000); }
     return;
   }
-  if (game.cleared || game.respawning) return;
+  if (game.cleared || game.over || game.respawning) return;
   if (name === 'jump') input.jump = true;
   else if (name === 'break') decompose();
   else if (name === 'build') construct();
@@ -104,14 +104,20 @@ function respawn(msg) {
   game.respawning = 0.6; game.stats.falls++; game.mode = null; sound.splash(); ui.toast(msg); $('fade').classList.add('on');
 }
 
+function gameOver() {                                         // 炎に触れたら終わり
+  if (game.over || game.cleared) return;
+  game.over = true; game.mode = null; game.player.moving = false; sound.over(); ui.over();
+}
+
 function tick(dt) {
+  if (game.over) return;
   game.time += game.cleared ? 0 : dt;
   resetArmed -= dt;
   const pl = game.player, p = pl.pos;
-  tickObjects(dt);
+  tickReact(dt);
   if (game.respawning) {
     if ((game.respawning -= dt) <= 0.25 && $('fade').classList.contains('on')) {
-      p.copy(STAGE.react ? dryPlace(pl.safe) : pl.safe); pl.vy = 0; pl.carry = 0; pl.ground = null; $('fade').classList.remove('on');
+      p.copy(dryPlace()); pl.vy = 0; pl.carry = 0; pl.ground = null; $('fade').classList.remove('on');
     }
     if (game.respawning <= 0) game.respawning = 0; else return;
   }
@@ -121,13 +127,11 @@ function tick(dt) {
   input.jumpHeld = k.has('Space') || input.touchJump;
   pl.tick(dt, input);
 
-  if (STAGE.react && reactHazard(p)) { /* 炎に触れたか、水に沈んだ */ }
-  else if (fireGap && p.x > fireGap.x0 && p.x < fireGap.x1 && p.y < fireGap.level - 1.6 && p.y > 2) respawn('炎の溝に落ちた！ ふちから再開');
-  else if (pondGap && p.x > pondGap.x0 && p.x < pondGap.x1 && p.y < pondLevel() - 1.6) respawn('池に落ちた！ 岸から再開');
-  else if (STAGE.react ? p.y < pl.safe.y - 7 && !below(p.x, p.y + 0.3, p.z) : p.y < STAGE.killY(p.x)) respawn('溝に落ちた！ ふちから再開');
+  if (reactHazard(p)) { if (game.over) return; }                // 炎に触れたか、水に沈んだ
+  else if (p.y < pl.safe.y - 7 && !below(p.x, p.y + 0.3, p.z)) respawn('溝に落ちた！ ふちから再開');
 
   let z = 0; STAGE.zones.forEach(([x], i) => { if (p.x >= x) z = i; });
-  if (STAGE.react && p.y < STAGE.cave.top) z = Math.min(z, 2);     // 洞くつは池の区間
+  if (STAGE.cave && p.y < STAGE.cave.top) z = Math.min(z, 2);     // 洞くつは池の区間
   if (z > game.zone && pl.grounded) { game.zone = z; ui.toast(STAGE.zones[z][1], '', 2600); }
   if (!game.cleared) game.stats.zoneTime[game.zone] += dt;
   if (!game.cleared && p.x > STAGE.goalX && pl.grounded) { game.cleared = true; game.mode = null; pl.face.x = 0; pl.face.z = 1; pl.moving = false; sound.clear(); ui.clear(); }
@@ -159,8 +163,7 @@ function frame(now) {
   for (const o of game.objects) o.draw(clock);
   fly.update(dt, game.player.pos);
   game.player.draw(dt, clock);
-  drawHazards(clock, pondGap ? pondLevel() : 0);
-  if (STAGE.react) drawReact(clock);
+  drawGoal(clock); drawReact(clock);
   ghost.draw(clock);
   moveCamera(dt);
   renderer.render(scene, camera);

@@ -8,27 +8,22 @@ const TUNE = {
   speed: 7.5, gravity: 45, jump: 15, step: 1.05,   // 移動
   reach: 4.5,          // 分解・構築の手が届く距離
   bridgeMax: 16,       // 橋が伸ばせる最大の長さ
+  climbMax: 8,         // 階段で上れる最大の高さ
   raftSpeed: 3.2,
-  pondWaterMax: 64 * PER,    // 池からくみ出せる水の総量
-  pondScoop: 16 * PER,       // 1回でくめる量
-  // 崩れ始め / 崩れ終わり(構築からの秒数)
-  waterBridge: [2.5, 6.5], waterRaft: [1.2, 4.4],
-  fireBridge: [1.5, 3.6], fireRaft: [0.5, 1.3],
-  burn: [0.5, 1.0],    // 木に火がついてから
 };
 
 const MATS = {
   wood:  { name: '木', color: 0x9c5f2b, css: '#9c5f2b', trait: '浮く・燃える' },
-  stone: { name: '石', color: 0x8d9096, css: '#8d9096', trait: '重い・沈む・安定' },
-  water: { name: '水', color: 0x2f86ea, css: '#2f86ea', trait: '少しずつ崩れる' },
-  fire:  { name: '炎', color: 0xf0391c, css: '#f0391c', trait: 'すぐ崩れる・木を燃やす' },
+  stone: { name: '石', color: 0x8d9096, css: '#8d9096', trait: '重い・沈む' },
+  water: { name: '水', color: 0x2f86ea, css: '#2f86ea', trait: 'すぐ流れ落ちる・炎を消す' },
+  fire:  { name: '炎', color: 0xf0391c, css: '#f0391c', trait: '木を燃やす・触れると終わり' },
   gold:  { name: '金', color: 0xffc21f, css: '#e0a010', trait: 'とても重い・沈む' },
   ice:   { name: '氷', color: 0xc4f1ff, css: '#c4f1ff', trait: '炎で溶ける' },
 };
 
 const RECIPES = {
-  bridge: { name: '橋', key: '1', desc: '溝の対岸まで伸びる' },
-  raft:   { name: '板／筏', key: '2', desc: '水面に置く' },
+  bridge: { name: '橋', key: '1', desc: '向いた先の足場まで伸びる' },
+  raft:   { name: '板', key: '2', desc: '目の前に置く・落とす' },
   stairs: { name: '階段', key: '3', desc: '高台へ上る' },
 };
 
@@ -74,21 +69,18 @@ const RAFT = { w: 6, d: 5 };
 const DEPTH = 12;     // 奥行き z = 0..12
 const STAGE1 = {
   mats: ['wood', 'stone', 'water', 'fire'], recipes: ['bridge', 'raft', 'stairs'], known: [],
-  minY: 0, killY: () => -7,
-  pond: { level: -0.6, bottom: -6, rate: 0.005 / PER, max: TUNE.pondWaterMax, scoop: TUNE.pondScoop },
+  minY: 0, scoop: 128,
+  water: [{ x: 80, y: -2, z: 6, level: -0.6, feed: 20 }],   // 池。feed は湧き水が毎秒戻す量
   start: [4, 0, 6],
   end: 174,
   goalX: 164, goalY: 7,
   land: [             // 地面 [x0, x1, 高さ]
     [0, 16, 0], [25, 41, 0], [49, 69, 0], [91, 121, 0], [121, 145, 7], [155, 174, 7],
   ],
-  gaps: [
-    { x0: 16, x1: 25, level: 0, kind: 'pit' },
-    { x0: 41, x1: 49, level: 0, kind: 'pit' },
-    { x0: 69, x1: 91, level: 0, kind: 'pond' },
-    { x0: 145, x1: 155, level: 7, kind: 'fire' },
-  ],
-  ledge: { x: 121, base: 0, height: 7 },
+  blocks: [[69, 91, -3, 0, 12], [145, 155, 4.5, 0, 12]],    // 池と炎の溝の底
+  pits: [[16, 25], [41, 49]],
+  vents: [[145, 4.5, 0, 10, 0.5, 12]],
+  ledge: 7,           // 高台の高さ
   zones: [            // [開始x, 名前]
     [0, '1. 橋のリレー'], [49, '2. 池と素材の性質'], [91, '3. 壊れた階段'], [121, '4. 炎の溝'],
   ],
@@ -97,7 +89,7 @@ const STAGE1 = {
   objects() {
     const s = this.springs[0];
     return [
-      { name: '木の橋', mat: 'wood', recipe: 'bridge', gap: 0, vox: boxVox(16, -1, 4, 9, 1, 4) },
+      { name: '木の橋', mat: 'wood', recipe: 'bridge', grip: 'x', vox: boxVox(16, -1, 4, 9, 1, 4) },
       { name: '岸の筏', mat: 'wood', recipe: 'raft', vox: boxVox(60, 0, 5, RAFT.w, 1, RAFT.d) },
       { name: '岩', mat: 'stone', vox: rockVox(55, 2.5) },
       { name: '壊れた階段', mat: 'wood', recipe: 'stairs', vox: stairVox(114, 0, 4, 0, 3 / VS) },
@@ -105,17 +97,18 @@ const STAGE1 = {
       { name: '柵', mat: 'wood', vox: fenceVox(104, 1) },
       { name: '木箱', mat: 'wood', vox: crateVox(97, 8) },
       { name: '木箱', mat: 'wood', vox: crateVox(109, 8) },
-      { name: '石の遺跡', mat: 'stone', vox: ruinVox(102, 8, 5) },
+      { name: '石の遺跡', mat: 'stone', vox: ruinVox(101, 8, 7.5) },
       { name: '石の遺跡', mat: 'stone', vox: ruinVox(113, 0, 6) },
-      { name: '泉の水', mat: 'water', solid: false, vox: boxVox(s.x, 7, s.z, s.w, 1, s.d) },
-      ...this.torches.map(([x, z]) => ({ name: '松明の炎', mat: 'fire', solid: false, vox: flameVox(x, z) })),
+      { name: '泉の水', mat: 'water', solid: false, vox: boxVox(s.x, 7, s.z, s.w, 1, s.d), source: true },
+      ...this.torches.map(([x, z]) => ({ name: '松明の炎', mat: 'fire', solid: false, vox: flameVox(x, z), source: true })),
     ];
   },
 };
 
-// ----- ステージ2:素材どうしの反応・重力・水位・重さ(react.js の規則で動く) -----
+// ----- 素材どうしの反応・重力・水位・重さ(react.js の規則。全ステージ共通) -----
 const REACT = {
   burn: [0.9, 1.3],        // 火のついた木が燃えつきるまで
+  rise: 3,                 // 噴き出す炎の熱が上へ届く粒数
   spread: 0.45,            // 0.1秒ごとに隣の木へ燃え移る確率
   fireLife: [2.6, 3.8],    // 地面に置いた炎の寿命
   handless: { ice: '冷たすぎて触れない。炎で溶かせる' },   // 手で分解できない素材
@@ -127,9 +120,8 @@ const REACT = {
   weight: { wood: 1, water: 1, fire: 0, stone: 3, gold: 9 },   // 1粒の重さ
 };
 const STAGE2 = {
-  react: true,
   mats: ['wood', 'stone', 'water', 'fire', 'gold'], recipes: ['bridge', 'raft'], known: ['bridge', 'raft'],
-  minY: -17, gaps: [], scoop: 128,
+  minY: -17, scoop: 128,
   water: [{ x: 96, y: -10, z: 6, level: -5.6 }],         // はじめから水が溜まっている窪みと水位
   start: [4, 0, 6],
   end: 152, goalX: 141, goalY: -5,
@@ -170,9 +162,4 @@ const STAGE2 = {
 const STAGE_NO = /[?&]stage=2\b/.test(location.search) ? 2 : 1;
 const STAGE = STAGE_NO === 2 ? STAGE2 : STAGE1;
 const MAT_ORDER = STAGE.mats, RECIPE_ORDER = STAGE.recipes;
-if (STAGE.react) {
-  RECIPES.raft.name = '板'; RECIPES.raft.desc = '目の前に置く・落とす';
-  RECIPES.bridge.desc = '向いた先の足場まで伸びる';
-  MATS.water.trait = 'すぐ流れ落ちる・炎を消す'; MATS.fire.trait = '木を燃やす・氷を溶かす'; MATS.stone.trait = '重い・沈む';
-}
-const STAIR_COST = stairVox(0, 0, 0, 0, STAGE1.ledge.height / VS).length;
+const STAIR_COST = stairVox(0, 0, 0, 0, STAGE1.ledge / VS).length;

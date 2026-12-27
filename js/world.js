@@ -90,10 +90,7 @@ function plainBox(x0, x1, y0, y1, z0, z1, material) {
   return m;
 }
 
-const pondGap = STAGE.gaps.find(g => g.kind === 'pond');
-const fireGap = STAGE.gaps.find(g => g.kind === 'fire');
-const HAZ_W = 10 / VS, HAZ = HAZ_W * DEPTH / VS;   // 溝の炎の柱
-let pondMesh, hazardFlames, fireLight, goalSpin;
+let goalSpin;
 const metal = new THREE.MeshLambertMaterial({ color: 0x3a3358 });
 const goldTrim = new THREE.MeshLambertMaterial({ color: 0xe9b93c });
 
@@ -104,27 +101,7 @@ const goldTrim = new THREE.MeshLambertMaterial({ color: 0xe9b93c });
     addSolid(x0, x1, y0, h, z0, z1);
   }
   const dark = new THREE.MeshLambertMaterial({ color: 0x2b2344 });
-  for (const g of STAGE.gaps) if (g.kind === 'pit') plainBox(g.x0, g.x1, -40, -8, 0, DEPTH, dark);
-
-  // 池
-  if (pondGap) {
-  const pb = STAGE.pond.bottom;
-  plainBox(pondGap.x0, pondGap.x1, -40, pb, 0, DEPTH, matSoil);
-  pondMesh = plainBox(pondGap.x0, pondGap.x1, 0, 1, 0.02, DEPTH - 0.02,
-    new THREE.MeshLambertMaterial({ color: 0x2f86ea, transparent: true, opacity: 0.72 }));
-  }
-
-  // 炎の溝
-  if (fireGap) {
-  plainBox(fireGap.x0, fireGap.x1, -40, 3, 0, DEPTH, new THREE.MeshBasicMaterial({ color: 0x7a1410 }));
-  hazardFlames = new THREE.InstancedMesh(cubeGeo, voxMat.fire, HAZ);
-  hazardFlames.frustumCulled = false;
-  for (let i = 0; i < HAZ; i++) hazardFlames.setColorAt(i, tmpC.set(0xc25a10).offsetHSL(0, 0, (hash(i, 5, 1) - 0.5) * 0.12));
-  scene.add(hazardFlames);
-  fireLight = new THREE.PointLight(0xff6a2a, 130, 34, 1.7);
-  fireLight.position.set((fireGap.x0 + fireGap.x1) / 2, 8, 7);
-  scene.add(fireLight);
-  }
+  for (const [x0, x1] of STAGE.pits || []) plainBox(x0, x1, -40, -8, 0, DEPTH, dark);
 
   // 松明の台座・泉のふち(分解できない暗い金属)
   const gold = goldTrim;
@@ -176,8 +153,8 @@ const goldTrim = new THREE.MeshLambertMaterial({ color: 0xe9b93c });
 // ----- 分解できる / 構築した物体 -----
 let nextOrder = 0;
 class VoxObj {
-  constructor({ name, mat, vox, fixed = false, source = false, tree = false, recipe = null, gap = null, solid = true, built = false, kind = null, appear = 0 }) {
-    Object.assign(this, { fixed, source, tree, name, mat, recipe, gap, solid, built, kind, appear });
+  constructor({ name, mat, vox, fixed = false, source = false, tree = false, recipe = null, grip = null, solid = true, built = false, kind = null, appear = 0 }) {
+    Object.assign(this, { fixed, source, tree, name, mat, recipe, grip, solid, built, kind, appear });
     this.id = nextOrder++; this.def = arguments[0]; this.vy = 0; this.hot = 0;
     this.age = 0;
     this.off = new THREE.Vector3();
@@ -217,9 +194,8 @@ class VoxObj {
       tmpM.compose(tmpV.set(v.x + VS / 2, v.y + VS / 2 + dy, v.z + VS / 2), NOROT, tmpS.set(s, s, s));
       this.mesh.setMatrixAt(i, tmpM);
       if (v.lit) this.mesh.setColorAt(i, voxColor(Math.sin(t * 14 + v.i * 2.3) > -0.6 ? 'fire' : 'wood', v.i, 0, 0, tmpC));
-      if (this.burning) this.mesh.setColorAt(i, voxColor(Math.sin(t * 14 + v.i * 2.3) > -0.3 ? 'fire' : 'wood', v.i, 0, 0, tmpC));
     });
-    if (this.burning || this.hot) this.mesh.instanceColor.needsUpdate = true;
+    if (this.hot) this.mesh.instanceColor.needsUpdate = true;
     this.mesh.instanceMatrix.needsUpdate = true;
   }
   distTo(p) {            // 一番近いボクセルまでの距離(体の中心から)
@@ -242,18 +218,17 @@ const fly = {
     const m = new THREE.InstancedMesh(cubeGeo, new THREE.MeshLambertMaterial({ emissive: 0x222222 }), FLY_MAX);
     m.frustumCulled = false; m.count = 0; scene.add(m); return m;
   })(),
-  add(mat, x, y, z, delay, fall) {
+  add(mat, x, y, z, delay) {
     if (this.list.length >= FLY_MAX) this.list.shift();
-    this.list.push({ mat, x, y, z, sx: x, sy: y, sz: z, t: -delay, fall, r: Math.random() * 6, vx: (Math.random() - 0.5) * 5, vy: fall ? 0 : 5 + Math.random() * 5, vz: (Math.random() - 0.5) * 5 });
+    this.list.push({ mat, x, y, z, sx: x, sy: y, sz: z, t: -delay, r: Math.random() * 6, vx: (Math.random() - 0.5) * 5, vy: 5 + Math.random() * 5, vz: (Math.random() - 0.5) * 5 });
   },
   update(dt, p) {
-    const scatter = 0.32;
     this.list = this.list.filter(f => {
       f.t += dt;
       if (f.t < 0) return true;
-      const free = f.fall ? 0.55 : scatter;
+      const free = 0.32;
       if (f.t < free) {
-        f.vy -= (f.fall ? 30 : 12) * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
+        f.vy -= 12 * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
         f.sx = f.x; f.sy = f.y; f.sz = f.z;
         return true;
       }
@@ -262,7 +237,7 @@ const fly = {
       return k < 1;
     });
     this.list.forEach((f, i) => {
-      const free = f.fall ? 0.55 : scatter, s = f.t < free ? 0.9 * VS : 0.9 * VS - 0.5 * VS * Math.min(1, (f.t - free) / 0.4);
+      const free = 0.32, s = f.t < free ? 0.9 * VS : 0.9 * VS - 0.5 * VS * Math.min(1, (f.t - free) / 0.4);
       tmpQ.setFromAxisAngle(tmpV.set(0.6, 0.8, 0), f.r + Math.max(0, f.t) * 7);
       this.mesh.setMatrixAt(i, tmpM.compose(tmpV.set(f.x, f.y, f.z), tmpQ, tmpS.set(s, s, s)));
       this.mesh.setColorAt(i, tmpC.set(MATS[f.mat].color));
@@ -273,13 +248,7 @@ const fly = {
   },
 };
 
-function drawHazards(t, pondLevel) {
-  if (fireGap) for (let i = 0; i < HAZ; i++) {
-    const x = i % HAZ_W, z = Math.floor(i / HAZ_W), h = 1.2 + Math.sin(t * 5 + i * 2.1) * 0.55 + hash(x, 0, z) * 0.7;
-    hazardFlames.setMatrixAt(i, tmpM.compose(tmpV.set(fireGap.x0 + (x + 0.5) * VS, 3 + h / 2, (z + 0.5) * VS), NOROT, tmpS.set(VS, h, VS)));
-  }
-  if (fireGap) { hazardFlames.instanceMatrix.needsUpdate = true; fireLight.intensity = 130 + Math.sin(t * 11) * 20; }
-  if (pondGap) { const pb = STAGE.pond.bottom, h = pondLevel - pb; pondMesh.scale.y = h; pondMesh.position.y = pb + h / 2; }
+function drawGoal(t) {
   goalSpin.rotation.y = t * 1.5; goalSpin.position.y = STAGE.goalY + 4.5 + Math.sin(t * 2) * 0.4;
 }
 
@@ -300,6 +269,7 @@ const sound = {
   learn() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.1, 1, i * 0.09)); },
   no() { this.tone(160, 0.18, 'square', 0.04, 0.7); },
   crumble() { this.tone(300, 0.2, 'sawtooth', 0.025, 0.4); },
+  over() { [330, 262, 196, 131].forEach((f, i) => this.tone(f, 0.35, 'sawtooth', 0.06, 0.8, i * 0.16)); },
   splash() { this.tone(500, 0.35, 'sawtooth', 0.04, 0.2); },
   clear() { [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.3, 'triangle', 0.1, 1, i * 0.13)); },
 };
