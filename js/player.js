@@ -57,7 +57,6 @@ class Player {
     const p = this.pos;
     if (this.ground) {                                  // 動く筏に運ばれる
       const m = this.ground.move; if (m) { p.x += m.x; p.y += m.y; }
-      if (m && STAGE.react) keepOffRoof(p);
     }
     let ix = input.x, iz = input.z; const n = Math.hypot(ix, iz);
     if (n > 0) { this.face.x = ix / n; this.face.z = iz / n; this.walk += dt * 13 * Math.min(1, n); }

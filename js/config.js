@@ -118,6 +118,8 @@ const REACT = {
   burn: [0.9, 1.3],        // 火のついた木が燃えつきるまで
   spread: 0.45,            // 0.1秒ごとに隣の木へ燃え移る確率
   fireLife: [2.6, 3.8],    // 地面に置いた炎の寿命
+  handless: { ice: '冷たすぎて触れない。炎で溶かせる' },   // 手で分解できない素材
+  floats: { wood: true },  // 水に浮く素材
   regrow: 2.5,             // 消し残した炎が燃え直すまで
   waterHold: 0.4,          // 水が流れ落ち始めるまで
   source: 4,               // 供給源が元に戻るまで
@@ -127,41 +129,37 @@ const REACT = {
 const STAGE2 = {
   react: true,
   mats: ['wood', 'stone', 'water', 'fire', 'gold'], recipes: ['bridge', 'raft'], known: ['bridge', 'raft'],
-  minY: -15, killY: x => x < 60 ? -7 : x < 75 ? -12 : -26,
-  pond: { level: -5.6, bottom: -20, rate: 10.2 / 512, max: 512, scoop: 128 },
+  minY: -17, gaps: [], scoop: 128,
+  water: [{ x: 96, y: -10, z: 6, level: -5.6 }],         // はじめから水が溜まっている窪みと水位
   start: [4, 0, 6],
   end: 152, goalX: 141, goalY: -5,
   land: [             // [x0, x1, 高さ, z0, z1, 底]
-    [0, 26, 0], [38, 60, 0], [70, 74, -5, 4, 8], [74, 90, -5], [102, 128, -5, 0, 12, -7], [102, 128, -15], [128, 152, -5],
+    [0, 26, 0], [38, 60, 0], [70, 74, -5, 4, 8], [74, 90, -5], [102, 128, -5, 0, 12, -6], [102, 128, -15], [128, 152, -5],
   ],
-  blocks: [[26, 38, -2, 3, 9], [60, 70, -5, 4, 8]],      // 炎の溝の底
+  blocks: [[26, 38, -2, 3, 9], [60, 70, -5, 4, 8], [90, 102, -17, 0, 12],      // 溝と池の底
+    [116.5, 117.5, -14, 0, 12, -15], [117.5, 118.5, -13, 0, 12, -15], [118.5, 128, -12, 0, 12, -15]],   // 氷の載った段。溶けた水が溜まっても炎が水没しない高さ
   walls: [[70, 72, -1, 9, 0, 10.5]],                     // 下だけくぐれる壁
-  gaps: [
-    { x0: 26, x1: 38, level: 0, kind: 'vent', z: 4 },
-    { x0: 60, x1: 70, level: 0, kind: 'vent', z: 4 },
-    { x0: 90, x1: 102, level: -5, kind: 'pond' },
-  ],
   vents: [[26, -2, 3, 12, 1, 6], [60.5, -5, 4, 9, 1, 4]],   // 炎 [x, y, z, 幅, 高さ, 奥行き]
-  cave: { x0: 102, x1: 128, floor: -15, top: -7 },
+  cave: { x0: 102, x1: 128, floor: -15, top: -6 },
   scale: { pan: [107, 114, 0.5, 6.5], base: -5, up: 2, pivot: 119, counter: 2000, door: [118, 120] },
-  cages: [[21.5, 2, 2], [21.5, 8, 2]],
+  cages: [[21.5, 2, 2, 9], [21.5, 8, 2, 9]],               // 鉄格子 [x, z, 幅, 高さ]
   zones: [[0, '1. 木の柱と石橋'], [38, '2. 炎の門'], [70, '3. 池の底'], [102, '4. 金の天秤']],
   torches: [[9, 0.5, 0, 4], [77, 0, -5, 4]],
   springs: [{ x: 44, z: 1, w: 7, d: 6, y: 0 }, { x: 108, z: 1, w: 7, d: 5, y: -15 }],
   trees: [[84, 1, -5]],
   objects() {
     const frame = [];
-    for (const z of [2.5, 8.5]) frame.push(...boxVox(22, 0, z, 1, 8, 1), ...boxVox(41, 0, z, 1, 8, 1), ...boxVox(22, 8, z, 20, 1, 1));
-    for (const x of [22, 41]) frame.push(...boxVox(x, 8, 3.5, 1, 1, 5));
-    const ice = boxVox(119, -15, 4, 3, 2.5, 3);
-    for (const x of [118.5, 122]) for (const z of [3.5, 7]) ice.push(...boxVox(x, -15, z, 0.5, 4, 0.5));
-    const roots = boxVox(103.5, -12.5, 0.5, 3, 5.5, 3).filter(([x, y, z]) =>
-      Math.hypot(x - 104.75, z - 1.75) < 0.8 + (y + 12.5) * 0.28 && (y > -9 || hash(x, 1, z) < 0.8));
+    for (const z of [2.5, 8.5]) frame.push(...boxVox(22, 0, z, 1, 10, 1), ...boxVox(41, 0, z, 1, 10, 1), ...boxVox(22, 10, z, 20, 1, 1));
+    for (const x of [22, 41]) frame.push(...boxVox(x, 10, 3.5, 1, 1, 5));
+    const ice = boxVox(122.5, -12, 4.5, 2, 2.5, 2);
+    for (const x of [121.5, 125]) for (const z of [3.5, 7]) ice.push(...boxVox(x, -12, z, 0.5, 4, 0.5));
+    const roots = boxVox(103.5, -11.5, 0.5, 3, 5.5, 3).filter(([x, y, z]) =>
+      Math.hypot(x - 104.75, z - 1.75) < 0.8 + (y + 11.5) * 0.28 && (y > -8 || hash(x, 1, z) < 0.8));
     return [
-      { name: '木の柱', mat: 'wood', vox: frame, lock: '鉄格子で手が届かない。炎なら届く' },
-      { name: '石の橋げた', mat: 'stone', vox: boxVox(26, 9, 3, 12, 1, 6) },
-      { name: '氷', mat: 'ice', vox: ice, lock: '冷たすぎて触れない。炎で溶かせる' },
-      { name: '金塊', mat: 'gold', vox: boxVox(118.5, -12.5, 3.5, 4, 2, 4), frozen: true },
+      { name: '木の柱', mat: 'wood', vox: frame },
+      { name: '石の橋げた', mat: 'stone', vox: boxVox(26, 11, 3, 12, 1, 6) },
+      { name: '氷', mat: 'ice', vox: ice },
+      { name: '金塊', mat: 'gold', vox: boxVox(121.5, -9.5, 3.5, 4, 2, 4) },
       { name: '木の根', mat: 'wood', vox: roots, fixed: true, source: true },
       ...this.trees.map(([x, z, y]) => ({ name: '木の幹', mat: 'wood', vox: boxVox(x, y, z, 2, 8, 2), source: true, tree: true })),
       ...this.springs.map(s => ({ name: '泉の水', mat: 'water', solid: false, vox: boxVox(s.x, s.y, s.z, s.w, 1, s.d), source: true })),
@@ -173,8 +171,8 @@ const STAGE_NO = /[?&]stage=2\b/.test(location.search) ? 2 : 1;
 const STAGE = STAGE_NO === 2 ? STAGE2 : STAGE1;
 const MAT_ORDER = STAGE.mats, RECIPE_ORDER = STAGE.recipes;
 if (STAGE.react) {
-  RECIPES.raft.name = '板'; RECIPES.raft.desc = '地面・水面・皿に置く';
-  RECIPES.bridge.desc = '溝の向こうまで伸びる';
+  RECIPES.raft.name = '板'; RECIPES.raft.desc = '目の前に置く・落とす';
+  RECIPES.bridge.desc = '向いた先の足場まで伸びる';
   MATS.water.trait = 'すぐ流れ落ちる・炎を消す'; MATS.fire.trait = '木を燃やす・氷を溶かす'; MATS.stone.trait = '重い・沈む';
 }
 const STAIR_COST = stairVox(0, 0, 0, 0, STAGE1.ledge.height / VS).length;

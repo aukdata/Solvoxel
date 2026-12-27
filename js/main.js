@@ -121,10 +121,10 @@ function tick(dt) {
   input.jumpHeld = k.has('Space') || input.touchJump;
   pl.tick(dt, input);
 
-  if (STAGE.react && reactHazard(p)) { /* 炎か洞くつの水に触れた */ }
+  if (STAGE.react && reactHazard(p)) { /* 炎に触れたか、水に沈んだ */ }
   else if (fireGap && p.x > fireGap.x0 && p.x < fireGap.x1 && p.y < fireGap.level - 1.6 && p.y > 2) respawn('炎の溝に落ちた！ ふちから再開');
-  else if (p.x > pondGap.x0 && p.x < pondGap.x1 && p.y < pondLevel() - 1.6) respawn('池に落ちた！ 岸から再開');
-  else if (p.y < STAGE.killY(p.x)) respawn('溝に落ちた！ ふちから再開');
+  else if (pondGap && p.x > pondGap.x0 && p.x < pondGap.x1 && p.y < pondLevel() - 1.6) respawn('池に落ちた！ 岸から再開');
+  else if (STAGE.react ? p.y < pl.safe.y - 7 && !below(p.x, p.y + 0.3, p.z) : p.y < STAGE.killY(p.x)) respawn('溝に落ちた！ ふちから再開');
 
   let z = 0; STAGE.zones.forEach(([x], i) => { if (p.x >= x) z = i; });
   if (STAGE.react && p.y < STAGE.cave.top) z = Math.min(z, 2);     // 洞くつは池の区間
@@ -159,7 +159,7 @@ function frame(now) {
   for (const o of game.objects) o.draw(clock);
   fly.update(dt, game.player.pos);
   game.player.draw(dt, clock);
-  drawHazards(clock, pondLevel());
+  drawHazards(clock, pondGap ? pondLevel() : 0);
   if (STAGE.react) drawReact(clock);
   ghost.draw(clock);
   moveCamera(dt);

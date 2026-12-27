@@ -8,8 +8,7 @@ const game = {
   stats: null, player: null,
 };
 
-const pondTarget = () => STAGE.pond.level - game.pondTaken * STAGE.pond.rate;
-const pondLevel = () => STAGE.react ? game.level : pondTarget();
+const pondLevel = () => STAGE.pond.level - game.pondTaken * STAGE.pond.rate;
 
 // ----- 分解 -----
 function findTarget() {
@@ -24,13 +23,18 @@ function findTarget() {
   for (const o of game.objects) {
     if (!o.vox.length || o.sinking) continue;
     const b = o.b, cx = THREE.MathUtils.clamp(p.x + f.x * 2, b.x0 + o.off.x, b.x1 + o.off.x), cz = THREE.MathUtils.clamp(p.z + f.z * 2, b.z0 + o.off.z, b.z1 + o.off.z);
-    consider(o, o.distTo(p), cx, cz, (game.player.ground === o ? STAGE.react ? 8 : 2.5 : 0) + (STAGE.react && lockOf(o) ? 1.5 : 0));
+    const d = o.distTo(p); let extra = game.player.ground === o ? 2.5 : 0;
+    if (STAGE.react && d <= TUNE.reach) {
+      const see = reachState(o); if (see === 'hidden') continue;      // 壁や床の向こうの物は対象にしない
+      extra = (game.player.ground === o ? 8 : 0) + (see || lockOf(o) ? 1.5 : 0);
+    }
+    consider(o, d, cx, cz, extra);
   }
+  if (STAGE.react) { considerPools(consider); return best; }
   const g = pondGap;
-  if (Math.abs(p.y - (STAGE.react ? pondLevel() : g.level)) < (STAGE.react ? 4 : 3) && game.pondTaken < STAGE.pond.max) {
+  if (Math.abs(p.y - g.level) < 3 && game.pondTaken < STAGE.pond.max) {
     const cx = THREE.MathUtils.clamp(p.x, g.x0, g.x1);
-    consider({ pond: true, name: '池の水', mat: 'water', count: Math.min(STAGE.pond.scoop, STAGE.pond.max - game.pondTaken) }, Math.abs(cx - p.x),
-      STAGE.react && cx === p.x ? cx + f.x : cx + (cx > p.x ? 1 : -1), STAGE.react && cx === p.x ? p.z + f.z : p.z, 3.5);   // 筏の上ではどちらを向いても足元の水をくめる
+    consider({ pond: true, name: '池の水', mat: 'water', count: Math.min(STAGE.pond.scoop, STAGE.pond.max - game.pondTaken) }, Math.abs(cx - p.x), cx + (cx > p.x ? 1 : -1), p.z, 3.5);
   }
   return best;
 }
@@ -47,6 +51,7 @@ function decompose() {
   const lock = STAGE.react && !t.pond && lockOf(t);
   if (lock) { ui.toast(lock, 'ng'); sound.no(); return; }
   sound.break(); game.stats.broken++;
+  if (t.pool) { scoopPool(t); return; }
   if (t.pond) {
     game.pondTaken += t.count; gain('water', t.count);
     const cx = THREE.MathUtils.clamp(p.pos.x, pondGap.x0 + 2, pondGap.x1 - 2);
@@ -194,7 +199,6 @@ function tickRaft(o, dt) {
     const on = pl.ground === o;
     if (on) {
       if (o.lonely > 0.9 || !o.dir) o.dir = Math.abs(o.off.x - L) < 0.05 ? 1 : Math.abs(o.off.x - R) < 0.05 ? -1 : (o.dir || 1);
-      if (STAGE.react) o.dir = pl.side;                 // ステージ2の筏は、乗って向いた方へ進む
       o.lonely = 0; o.ride = (o.ride || 0) + dt;
     } else {
       o.lonely += dt;

@@ -90,7 +90,8 @@ const ui = {
       el.classList.toggle('locked', !!lock);
       this.set('target', lock ? `${t.name}：${lock}` : `<kbd>E</kbd>${t.name}を分解　${MATS[t.mat].name}×${t.pond ? t.count : t.vox.length}`);
       const p = game.player.pos;
-      if (t.pond) tmpV.set(THREE.MathUtils.clamp(p.x, pondGap.x0 + 2, pondGap.x1 - 2), pondLevel() - 0.4, p.z + 2);
+      if (t.pool) tmpV.set(t.at[0], t.at[1] - 0.4, Math.min(t.at[2] + 2, DEPTH));
+      else if (t.pond) tmpV.set(THREE.MathUtils.clamp(p.x, pondGap.x0 + 2, pondGap.x1 - 2), pondLevel() - 0.4, p.z + 2);
       else tmpV.set(THREE.MathUtils.clamp(p.x, t.b.x0 + t.off.x + 1, t.b.x1 + t.off.x - 1), t.b.y0 + t.off.y, t.b.z1 + t.off.z);
       tmpV.project(camera);
       const x = THREE.MathUtils.clamp((tmpV.x + 1) / 2 * innerWidth, 130, innerWidth - 130), y = Math.min((1 - tmpV.y) / 2 * innerHeight, innerHeight - 60);

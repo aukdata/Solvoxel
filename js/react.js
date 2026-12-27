@@ -1,5 +1,6 @@
 'use strict';
 // ===== ステージ2の規則:反応・重力・水位・重さ =====
+// 場所ごとの判定は書かない。素材の性質(config.js の REACT)と地形だけから決まる
 // 木+炎=燃え移る / 水+炎=1粒ずつ相殺 / 氷+炎=水になる / 支えのない塊は落ち、炎を押しつぶす
 
 const HARD = new Set(['wood', 'stone', 'gold', 'ice']);      // 形を保ち、他の物を支えられる素材
@@ -14,17 +15,17 @@ const world2 = { hard: new Map(), fire: new Map(), wet: new Map(), vents: [], dr
 
 // ----- 見た目と動く地形 -----
 const matLeaf = new THREE.MeshLambertMaterial({ color: 0x4f9e5a }), stoneFix = new THREE.MeshLambertMaterial({ color: 0x8d9096 });
-let ventMesh, dropMesh, caveWater, rig, leaves = [];
+let ventMesh, dropMesh, rig, leaves = [];
 if (STAGE.react) (function buildStage2() {
-  for (const [x0, x1, h, z0, z1] of STAGE.blocks) { terrainBox(x0, x1, -40, h, z0, z1, matSoil, matSoil); addSolid(x0, x1, -40, h, z0, z1); }
+  for (const [x0, x1, h, z0, z1, y0 = -40] of STAGE.blocks) { terrainBox(x0, x1, y0, h, z0, z1, matSoil, matSoil); addSolid(x0, x1, y0, h, z0, z1); }
   for (const [x0, x1, y0, y1, z0, z1] of STAGE.walls) {
     plainBox(x0, x1, y0, y1, z0, z1, metal).castShadow = true; addSolid(x0, x1, y0, y1, z0, z1);
     plainBox(x0 - 0.1, x1 + 0.1, y0 - 0.02, y0 + 0.5, z0, z1 + 0.1, goldTrim);
   }
-  for (const [x, z, w] of STAGE.cages) {                       // 柱を囲む鉄格子
-    for (let i = 0; i <= 4; i++) for (let k = 0; k <= 4; k++) if (i % 4 === 0 || k % 4 === 0) plainBox(x + i * w / 4 - 0.06, x + i * w / 4 + 0.06, 0, 4.5, z + k * w / 4 - 0.06, z + k * w / 4 + 0.06, metal);
-    for (const y of [1.4, 4.4]) for (const [a, b, c, d] of [[x, x + w, z - .1, z + .1], [x, x + w, z + w - .1, z + w + .1], [x - .1, x + .1, z, z + w], [x + w - .1, x + w + .1, z, z + w]]) plainBox(a, b, y, y + 0.2, c, d, metal);
-    addSolid(x, x + w, 0, 4.5, z, z + w).cage = true;
+  for (const [x, z, w, tall] of STAGE.cages) {                       // 柱を囲む鉄格子
+    for (let i = 0; i <= 4; i++) for (let k = 0; k <= 4; k++) if (i % 4 === 0 || k % 4 === 0) plainBox(x + i * w / 4 - 0.06, x + i * w / 4 + 0.06, 0, tall, z + k * w / 4 - 0.06, z + k * w / 4 + 0.06, metal);
+    for (const y of [1.4, 4.4, tall - 0.2]) for (const [a, b, c, d] of [[x, x + w, z - .1, z + .1], [x, x + w, z + w - .1, z + w + .1], [x - .1, x + .1, z, z + w], [x + w - .1, x + w + .1, z, z + w]]) plainBox(a, b, y, y + 0.2, c, d, metal);
+    addSolid(x, x + w, 0, tall, z, z + w).cage = true;
   }
   for (const [x, z, y] of STAGE.trees) {
     const m = [];
@@ -41,8 +42,9 @@ if (STAGE.react) (function buildStage2() {
   dropMesh = inst(voxMat.water, 2400);
   for (const [x, y, z, w, , d] of STAGE.vents) { const l = new THREE.PointLight(0xff6a2a, 90, 26, 1.7); l.position.set(x + w / 2, y + 4, z + d / 2); scene.add(l); }
 
-  const c = STAGE.cave;
-  caveWater = plainBox(c.x0, c.x1, 0, 1, 0.02, DEPTH - 0.02, pondMesh.material);
+  buildFlow();
+  const waterMat = new THREE.MeshLambertMaterial({ color: 0x2f86ea, transparent: true, opacity: 0.72 });
+  for (const P of flow.pools) for (const q of P.rects) q.mesh = plainBox(q.x0, q.x1, 0, 1, Math.max(q.z0, 0.02), Math.min(q.z1, DEPTH - 0.02), waterMat);
   const lamp = new THREE.PointLight(0xffe2b0, 60, 40, 1.4); lamp.position.set(114, -9, 9); scene.add(lamp);
 
   // 天秤と扉
@@ -83,14 +85,65 @@ function setRig() {
 function resetReact() {
   for (const v of world2.vents) { v.on = true; v.back = 0; }
   Object.assign(world2, { drops: [], regrow: [], timer: 0, tilt: 0, load: 0, riders: [], out: STAGE.vents.map(() => false), said: {} });
-  game.level = pondTarget();
+  for (const P of flow.pools) { P.amount = 0; P.level = levelFor(P, 0); }
+  for (const w of STAGE.water) { const P = poolAt(w.x, w.y, w.z); P.amount = amountFor(P, w.level); P.level = levelFor(P, P.amount); }
+  world2.trail = [];
   setRig(); mapCells();
 }
 function once(id, text, cls) { if (!world2.said[id]) { world2.said[id] = true; ui.toast(text, cls, 3200); } }
 
 // ----- 問い合わせ -----
 const iceLeft = () => game.objects.some(o => o.mat === 'ice');
-function lockOf(o) { return o.lock || (o.frozen && iceLeft() ? '氷に凍りついている。まず氷を溶かそう' : null); }
+function sightBlock(x, y, z) {                                // 目から点までの間にある地形
+  const p = game.player.pos, ax = p.x, ay = p.y + 2.2, az = p.z, dx = x - ax, dy = y - ay, dz = z - az;
+  let hit = null;
+  for (const s of solids) {
+    let t0 = 0, t1 = 0.98;
+    for (const [a, d, lo, hi] of [[ax, dx, s.x0, s.x1], [ay, dy, s.y0, s.y1], [az, dz, s.z0, s.z1]]) {
+      if (Math.abs(d) < 1e-6) { if (a <= lo || a >= hi) t1 = -1; continue; }
+      const u = (lo - a) / d, v = (hi - a) / d; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+    }
+    if (t1 - t0 > 1e-3) { if (!s.cage) return s; hit = s; }
+  }
+  return hit;
+}
+function reachState(o) {                                      // '' 手が届く / 'cage' 格子ごし / 'hidden' 壁や床の向こう
+  const p = game.player.pos, near = o.vox.map(v => {
+    const x = v.x + VS / 2 + o.off.x, y = v.y + VS / 2 + o.off.y, z = v.z + VS / 2 + o.off.z;
+    return [Math.hypot(x - p.x, y - p.y - 1.2, z - p.z), x, y, z];
+  }).filter(q => q[0] <= TUNE.reach + 0.4);
+  let state = 'hidden';
+  const n = Math.ceil(near.length / 40);
+  for (let i = 0; i < near.length; i += n) {
+    const s = sightBlock(near[i][1], near[i][2], near[i][3]);
+    if (!s) return ''; if (s.cage) state = 'cage';
+  }
+  return state;
+}
+function frozen(o) {
+  return o.vox.some(v => NEAR.some(([a, b, c]) => { const q = world2.hard.get(cellKey(v.x + o.off.x + a * VS, v.y + o.off.y + 0.02 + b * VS, v.z + c * VS)); return q && q.o !== o && q.o.mat === 'ice'; }));
+}
+function lockOf(o) {
+  if (o.pool) return null;
+  return REACT.handless[o.mat] || (reachState(o) === 'cage' ? '鉄格子で手が届かない。炎なら届く' : HARD.has(o.mat) && frozen(o) ? '氷に凍りついている。まず氷を溶かそう' : null);
+}
+function considerPools(consider) {                            // 手の届く水面
+  const p = game.player.pos, f = game.player.face;
+  for (const P of flow.pools) if (P.amount > 0 && Math.abs(p.y - P.level) < 4) for (const q of P.rects) {
+    if (P.level <= q.y0 || P.level >= q.y1 + 0.01) continue;
+    const cx = THREE.MathUtils.clamp(p.x, q.x0 + 0.1, q.x1 - 0.1), cz = THREE.MathUtils.clamp(p.z, q.z0 + 0.1, q.z1 - 0.1), d = Math.hypot(cx - p.x, cz - p.z);
+    if (d > TUNE.reach) continue;
+    const tx = d ? cx + (cx - p.x) / d : cx + f.x, tz = d ? cz + (cz - p.z) / d : cz + f.z;
+    if (sightBlock(d ? tx : cx, P.level + 0.1, d ? tz : cz)) continue;
+    consider({ pond: true, pool: P, name: 'たまり水', mat: 'water', count: Math.min(STAGE.scoop, P.amount), at: [cx, P.level, cz] }, d, tx, tz, 3.5);
+  }
+}
+function scoopPool(t) {
+  const P = t.pool, o = game.player.ground;
+  P.amount -= t.count; gain('water', t.count);
+  if (o) o.sail = 0;                                          // くむ間は筏を止める
+  for (let i = 0; i < t.count; i++) fly.add('water', t.at[0] + (Math.random() - 0.5) * 4, P.level, t.at[2] + (Math.random() - 0.5) * 4, i * 0.2 / t.count, false);
+}
 function nearVent(p) { return world2.vents.some(v => v.on && Math.abs(v.x - p.x) < TUNE.reach && Math.abs(v.y - p.y) < 6); }
 function sourceGone(o) { if (o.source) world2.regrow.push({ def: o.def, t: REACT.source }); }
 
@@ -112,7 +165,8 @@ function reactStep() {
   mapCells();
   // 溝の炎:物がかぶさると消える。全部消えるまでは燃え直す
   for (const v of W.vents) {
-    if (W.hard.has(v.key)) { v.on = false; v.back = REACT.regrow; }
+    const P = poolAt(v.x + 0.1, v.y + 0.1, v.z + 0.1);
+    if (W.hard.has(v.key) || (P && P.level > v.y + 0.1)) { v.on = false; v.back = REACT.regrow; }
     else if (!v.on && !W.out[v.g] && (v.back -= 0.1) <= 0) v.on = true;
     if (v.on) W.fire.set(v.key, { vent: v });
   }
@@ -123,7 +177,8 @@ function reactStep() {
   for (const [k, e] of W.fire) {
     const i = (k >> 13) - 8, j = ((k >> 5) & 255) - 128, l = (k & 31) - 2;
     if (e.o && e.o.mat === 'fire') {
-      const over = W.hard.get(k);
+      const over = W.hard.get(k), P = poolAt(e.v.x + e.o.off.x + 0.1, e.v.y + e.o.off.y + 0.1, e.v.z + 0.1);
+      if (P && P.level > e.v.y + e.o.off.y + 0.3) { e.v.die = 0; continue; }
       if (over && over.o.mat !== 'wood' && over.o.mat !== 'ice') { e.v.die = 0; continue; }      // 押しつぶされる
       for (const [a, b, c] of NEAR) { const q = W.wet.get(keyOf(i + a, j + b, l + c)); if (q && q.v.die > 0 && e.v.die > 0) { q.v.die = 0; e.v.die = 0; } }
       if (e.v.die === 0) continue;
@@ -146,7 +201,7 @@ function reactStep() {
     const n = Math.min(7, ice.vox.length), mx = (ice.b.x0 + ice.b.x1) / 2, mz = (ice.b.z0 + ice.b.z1) / 2;
     const far = v => Math.hypot(v.x - mx, v.z - mz), alive = f.vox.filter(v => v.die > 0).sort((a, b) => far(b) - far(a));   // 遠い炎から使う
     [...ice.vox].sort((a, b) => d(a) - d(b)).slice(0, Math.min(n, alive.length)).forEach((v, i) => {
-      v.die = 0; alive[i].die = 0; addDrop(v.x, v.y + ice.off.y, v.z, false, 0, true);   // 打ち消し合いは済んでいるので、このしずくは炎を消さない
+      v.die = 0; alive[i].die = 0; addDrop(v.x, v.y + ice.off.y, v.z, true);   // 打ち消し合いは済んでいるので、このしずくは炎を消さない
     });
     if (Math.random() < 0.3) sound.crumble();
   }
@@ -162,23 +217,36 @@ function reactStep() {
   });
 }
 
-// ----- 水のしずく -----
-function addDrop(x, y, z, pour = false, wait = 0, spent = false) { if (world2.drops.length < 2400) world2.drops.push({ x, y, z, vy: 0, pour, wait, spent }); }
+// ----- 水のしずく:落ちて、低い方へ流れ、窪みに溜まる -----
+function addDrop(x, y, z, spent = false) { if (world2.drops.length < 2400) world2.drops.push({ x, y, z, vy: 0, spent, stuck: 0 }); }
 function tickDrops(dt) {
-  const W = world2, g = pondGap;
+  const W = world2, run = 7 * dt, up = flow.NX * flow.NZ;
   W.drops = W.drops.filter(d => {
-    if ((d.wait -= dt) > 0) return true;
-    d.vy = Math.max(-18, d.vy - 38 * dt); d.y += d.vy * dt;
-    if (d.x > g.x0 && d.x < g.x1 && d.y < pondLevel()) { game.pondTaken = Math.max(0, game.pondTaken - 1); return false; }
-    if (d.pour) return true;
-    const k = cellKey(d.x, d.y, d.z), f = W.fire.get(k);
-    if (f && !d.spent && (f.vent ? f.vent.on : f.v.lit || (f.o.mat === 'fire' && f.v.die > 0))) {
+    const h = VS / 2, k = cellKey(d.x, d.y, d.z), f = W.fire.get(k), P = poolAt(d.x + h, d.y, d.z + h);
+    if (P && (d.y < P.level || flow.solid[gridAt(d.x + h, d.y - 0.1, d.z + h)])) { P.amount = Math.min(P.cap, P.amount + 1); return false; }      // 水面か、乾いた窪みの底に着いた
+    if (f && !d.spent && (f.vent ? f.vent.on : f.v.lit || (f.o.mat === 'fire' && f.v.die > 0))) {      // 水1粒と炎1粒が消える
       if (f.vent) { f.vent.on = false; f.vent.back = REACT.regrow; }
       else if (f.v.lit) { f.v.lit = false; f.v.die = Infinity; f.o.hot--; f.o.refresh(); }
       else f.v.die = 0;
       W.fire.delete(k); return false;
     }
-    return !W.hard.has(k) && !solidAt(d.x + VS / 2, d.y, d.z + VS / 2) && d.y > -30;
+    const q = W.hard.get(cellKey(d.x, d.y - 0.1, d.z)), c = gridAt(d.x + h, d.y - 0.1, d.z + h);
+    if (q && !(c >= 0 && flow.solid[c])) {                    // 物の上では近い縁へ流れる
+      const b = q.o.b, ox = q.o.off.x, open = (x, z) => { const g = gridAt(x, d.y + 0.1, z); return g >= 0 && !flow.solid[g]; };
+      const e = [[d.x - b.x0 - ox + VS, -1, 0, open(b.x0 + ox - h, d.z + h)], [b.x1 + ox - d.x, 1, 0, open(b.x1 + ox + h, d.z + h)], [d.z - b.z0 + VS, 0, -1, open(d.x + h, b.z0 - h)], [b.z1 - d.z, 0, 1, open(d.x + h, b.z1 + h)]]
+        .filter(m => m[3]).sort((m, n) => m[0] - n[0])[0];       // 壁でふさがれた縁へは流れない
+      if (!e) return false;
+      d.x += e[1] * run; d.z += e[2] * run; d.vy = 0; return (d.stuck += dt) < 4;
+    }
+    if (c >= 0 && flow.solid[c]) {                            // 床の上では高さマップに従う
+      if (d.vy < 0) { d.y = Math.round((Math.floor((d.y - 0.1) / VS) + 1) * VS * 100) / 100; d.vy = 0; }
+      const n = flow.next[c + up]; if (n < 0 || n > 3 || (d.stuck += dt) > 9) return false;
+      const [a, b] = flow.SIDE[n];
+      if (a) { d.x += a * run; d.z += (Math.round(d.z / VS) * VS - d.z) * 0.2; } else { d.z += b * run; d.x += (Math.round(d.x / VS) * VS - d.x) * 0.2; }
+      return true;
+    }
+    d.vy = Math.max(-18, d.vy - 38 * dt); d.y += d.vy * dt;
+    return d.y > -30;
   });
 }
 
@@ -200,28 +268,58 @@ function floorUnder(o) {                                      // 触れている
   }
   return up;
 }
+const hardAt = (x, y, z) => solidAt(x, y, z) || world2.hard.has(cellKey(Math.floor(x / VS) * VS, Math.floor(y / VS) * VS, Math.floor(z / VS) * VS));
 function anchored(o) {
   if (o.fixed) return true;
-  if (o.gap === null) return false;
-  const g = STAGE.gaps[o.gap];
-  return o.b.x0 <= g.x0 || o.b.x1 >= g.x1;                    // 橋は端が岸に残っていれば落ちない
+  if (!o.grip) return false;                                  // 橋は、端のどちらかが足場に触れていれば突っ張って落ちない
+  const b = o.b, z = o.grip === 'z';
+  return o.vox.some(v => {
+    const y = v.y + VS / 2 + o.off.y, m = z ? v.x : v.z, lo = z ? v.z === b.z0 : v.x === b.x0, hi = z ? v.z + VS === b.z1 : v.x + VS === b.x1;
+    const at = u => z ? hardAt(m + VS / 2, y, u) : hardAt(u, y, m + VS / 2);
+    return (lo && at((z ? b.z0 : b.x0) - 0.1)) || (hi && at((z ? b.z1 : b.x1) + 0.1));
+  });
+}
+// 水に浮く物。乗って向いた方へ進み、だれも乗っていなければ錬金術師の方へ寄ってくる
+function tickFloat(o, dt) {
+  if (o.fixed) return false;
+  if (o.grip) { if (world2.timer <= 0) o.held = anchored(o); if (o.held !== false) return false; }
+  const pl = game.player, p = pl.pos, b = o.b, on = pl.ground === o, y0 = b.y0 + o.off.y;
+  const d = REACT.floats[o.mat] && below((b.x0 + b.x1) / 2 + o.off.x, y0 + 0.6, (b.z0 + b.z1) / 2), P = d && d.pool;
+  o.move = { x: 0, y: 0 }; o.vx = 0;
+  if (!P || y0 > P.level - 0.15) { o.floating = false; return false; }
+  o.floating = true; o.falling = false; o.vy = 0;
+  const free = (dx, dy) => !overlapHard(b.x0 + o.off.x + dx, y0 + dy, b.z0, b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0, o);
+  const head = (dx, dy) => on && pl.hits(p.x + dx, p.y + dy + 0.01, p.z).some(h => h.obj !== o);
+  const dy = THREE.MathUtils.clamp(P.level - 0.2 - y0, -4 * dt, 4 * dt);
+  if (Math.abs(dy) > 1e-5 && free(0, dy)) {
+    let ok = !head(0, dy);
+    if (!ok && dy > 0) for (const s of [-0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2]) if (!head(s, dy) && !head(s, 0)) { p.x += s; ok = true; break; }   // 天井に頭がつかえたら横へずれる
+    if (ok) { o.off.y += dy; o.move.y = dy; }
+  }
+  if (on) { o.lonely = 0; if (pl.moving) o.sail = pl.side; }
+  else if ((o.lonely = (o.lonely || 0) + dt) > 2.5) { const dx = p.x - (b.x0 + b.x1) / 2 - o.off.x; o.sail = Math.abs(dx) > 3.2 && Math.abs(dx) < 40 ? Math.sign(dx) : 0; }
+  else o.sail = 0;
+  const dx = (o.sail || 0) * TUNE.raftSpeed * dt;
+  const bump = !on && pl.hits(p.x - dx * 3, p.y, p.z).some(h => h.obj === o);        // 立っている人は押さない
+  if (dx && !bump && free(dx, 0) && !head(dx, 0)) { o.off.x += dx; o.move.x = dx; o.vx = dx / dt; }
+  return true;
 }
 function tickGravity(o, dt) {
-  if (o.kind === 'raft' || anchored(o)) return;
+  if (tickFloat(o, dt)) return;
   if (!o.falling) {
-    if (world2.timer > 0 || floorUnder(o) !== null) return;   // 静止中は0.1秒ごとに支えを確かめる
+    if (world2.timer > 0 || anchored(o) || floorUnder(o) !== null) return;   // 静止中は0.1秒ごとに支えを確かめる
     o.falling = true; o.vy = 0; o.from = o.off.y;
   }
-  o.vy = Math.max(-30, o.vy - 40 * dt); o.off.y += o.vy * dt;
+  const P = poolAt((o.b.x0 + o.b.x1) / 2 + o.off.x, o.b.y0 + o.off.y + 0.1, (o.b.z0 + o.b.z1) / 2);
+  o.vy = Math.max(P && P.level > o.b.y0 + o.off.y ? -3 : -30, o.vy - 40 * dt); o.off.y += o.vy * dt;
   const up = floorUnder(o);
   if (up !== null) {
     o.off.y = up; o.falling = false; o.vy = 0;
-    if (o.from - up > 1) { sound.tone(90, 0.35, 'sawtooth', 0.12, 0.4); quake = 0.35; }
+    if (o.from - up > 1) { sound.tone(90, 0.35, 'sawtooth', 0.12, 0.4); }
   }
-  if (o.b.y1 + o.off.y < -28) { gain(o.mat, o.vox.length); removeObj(o); ui.toast(`落ちた${MATS[o.mat].name}は手元に戻った`); return; }
+  if (o.b.y1 + o.off.y < -36) { gain(o.mat, o.vox.length); removeObj(o); ui.toast(`落ちた${MATS[o.mat].name}は手元に戻った`); return; }
   liftOnto(o);
 }
-let quake = 0;
 function liftOnto(o) {
   const p = game.player.pos;
   for (let i = 0; i < 24; i++) {
@@ -245,7 +343,8 @@ function split(o) {                                           // 燃え残りが
   parts.sort((a, b) => b.length - a.length);
   o.vox = parts.shift(); o.refresh();
   for (const p of parts) {
-    const n = new VoxObj({ name: o.name, mat: o.mat, kind: 'plate', gap: o.gap, built: true, vox: p.map(v => [v.x, v.y, v.z]) });
+    const n = new VoxObj({ name: o.name, mat: o.mat, kind: 'plate', built: true, vox: p.map(v => [v.x, v.y, v.z]) });
+    n.grip = o.grip;
     n.off.copy(o.off); game.objects.push(n);
   }
 }
@@ -271,52 +370,48 @@ function tickReact(dt) {
   const W = world2;
   if ((W.timer -= dt) <= 0) { reactStep(); W.timer = 0; }
   const step = W.timer === 0;
-  game.level += THREE.MathUtils.clamp(pondTarget() - game.level, -4 * dt, 4 * dt);
+  for (const P of flow.pools) P.level += THREE.MathUtils.clamp(levelFor(P, P.amount) - P.level, -4 * dt, 4 * dt);
+  noteDry();
   for (const o of [...game.objects]) {
     o.age += dt;
-    if (o.kind === 'raft') tickRaft(o, dt);
-    else if (HARD.has(o.mat)) tickGravity(o, dt);
+    if (HARD.has(o.mat)) tickGravity(o, dt);
     if (o.mat === 'water' && !o.source && o.age > REACT.waterHold) {      // 水は形を保てず流れ落ちる
-      for (const v of o.vox) addDrop(v.x, v.y + o.off.y, v.z, false, (v.i / o.total) * 0.25);
+      for (const v of o.vox) if (!solidAt(v.x + 0.25, v.y + o.off.y + 0.25, v.z + 0.25)) addDrop(v.x, v.y + o.off.y, v.z);
       removeObj(o); continue;
     }
     const left = o.vox.filter(v => v.die > o.age);
     if (left.length === o.vox.length) continue;
-    const sunk = o.kind === 'raft' && o.sinking;
-    if (sunk) for (const v of o.vox) if (v.die <= o.age) { fly.add(o.mat, v.x + o.off.x, v.y + o.off.y, v.z, 0, false); gain(o.mat, 1); }
     o.vox = left; o.hot = left.reduce((n, v) => n + (v.lit ? 1 : 0), 0);
     if (!left.length) {
       removeObj(o); sourceGone(o);
-      if (sunk) ui.toast(`沈んだ${MATS[o.mat].name}は手元に戻った`);
-      else if (o.mat === 'wood' && !o.source) once('burnt', '燃えた木は消えてしまった');
+      if (o.mat === 'wood' && !o.source) once('burnt', '燃えた木は消えてしまった');
       continue;
     }
     o.refresh();
-    if (o.mat === 'wood' && !o.hot && !sunk) split(o);
+    if (o.mat === 'wood' && !o.hot) split(o);
   }
   tickDrops(dt); tickScale(dt);
   if (step) W.timer = 0.1;
 }
-function keepOffRoof(p) {                                     // 筏で昇る時、洞くつの天井に引っかからないよう池側へ寄せる
-  const c = STAGE.cave;
-  if (p.x > c.x0 - HALF && p.x < c.x0 + HALF && p.y > c.floor + 0.3 && p.y < pondGap.level - 0.3) p.x = c.x0 - HALF - 1e-3;
-}
+const inWater = (x, y, z) => { const P = poolAt(x, y + 0.2, z); return P && y < P.level - 1.6; };
 function reactHazard(p) {
-  const c = STAGE.cave;
   if (world2.vents.some(v => v.on && p.x + 0.5 > v.x && p.x - 0.5 < v.x + VS && p.z + 0.5 > v.z && p.z - 0.5 < v.z + VS && p.y < v.y + VS && p.y + 2 > v.y)) { respawn('炎に触れた！ 手前から再開'); return true; }
-  if (p.x >= c.x0 && p.x < c.x1 && p.y < c.top && p.y < pondLevel() - 1.6) { respawn('洞くつは水の中。岸まで流された'); return true; }
+  if (inWater(p.x, p.y, p.z)) { respawn('水が深い！ 岸まで流された'); return true; }
   return false;
 }
-function dryPlace(safe) {                                     // 水没した洞くつには戻さない
-  return safe.y < pondLevel() - 1.6 ? tmpV.set(pondGap.x0 - 2.5, pondGap.level, 6) : safe;
+function noteDry() {                                          // 通った足場を覚えておき、水没していない一番新しい所へ戻す
+  const T = world2.trail, s = game.player.safe, l = T[T.length - 1];
+  if (l && l.y === s.y && Math.abs(l.x - s.x) < 12) l.copy(s); else T.push(s.clone());
+  if (T.length > 30) T.splice(1, 1);
 }
+const dryPlace = () => [...world2.trail].reverse().find(s => !inWater(s.x, s.y, s.z)) || world2.trail[0];
 
 // ----- 構築場所 -----
-function overlapHard(x0, y0, z0, w, h, d) {
+function overlapHard(x0, y0, z0, w, h, d, self) {
   const e = 0.05, a = x0 + e, b = x0 + w - e, c = y0 + e, t = y0 + h - e, f = z0 + e, g = z0 + d - e;
   if (solids.some(s => b > s.x0 && a < s.x1 && t > s.y0 && c < s.y1 && g > s.z0 && f < s.z1)) return '壁や台';
   for (const o of game.objects) {
-    if (!HARD.has(o.mat) || b < o.b.x0 + o.off.x || a > o.b.x1 + o.off.x || t < o.b.y0 + o.off.y || c > o.b.y1 + o.off.y) continue;
+    if (o === self || !HARD.has(o.mat) || b < o.b.x0 + o.off.x || a > o.b.x1 + o.off.x || t < o.b.y0 + o.off.y || c > o.b.y1 + o.off.y) continue;
     if (o.vox.some(v => b > v.x + o.off.x && a < v.x + VS + o.off.x && t > v.y + o.off.y && c < v.y + VS + o.off.y && g > v.z && f < v.z + VS)) return o.name;
   }
   return null;
@@ -329,73 +424,77 @@ function topUnder(x0, z0, w, d, lim) {                        // 足場になる
   }
   return y;
 }
+// 立っている面の高さ y を基準に、軸に沿って「足場が切れる所」と「次の足場」を探す
+function scanGap(axis, s, side, y, far) {
+  const p = game.player.pos, at = u => { const q = u + s * VS / 2; return axis === 'x' ? hardAt(q, y - VS / 2, side) : hardAt(side, y - VS / 2, q); };
+  let u = axis === 'x' ? p.x : p.z; u = (s > 0 ? Math.floor(u / VS) : Math.ceil(u / VS)) * VS;
+  const max = axis === 'x' ? STAGE.end : DEPTH; let n = 0;
+  while (at(u)) { u += s * VS; if ((n += VS) > far) return null; }
+  const from = u; let len = 0;
+  while (!at(u)) { u += s * VS; len += VS; if (len > TUNE.bridgeMax || u < 0 || u > max) return { from, len: null }; }
+  return { from, len };
+}
+// 溝の底の地形に幅をそろえる。はみ出しが少なく、立ち位置に近い置き方を選ぶ
+function alignTo(axis, from, len, s, w, y) {
+  const p = game.player.pos, c = axis === 'x' ? p.z : p.x, max = axis === 'x' ? DEPTH : STAGE.end;
+  let best = 0, score = -1e9;
+  for (let k = -6; k <= 6; k++) {
+    const m = THREE.MathUtils.clamp(Math.round((c - w / 2) / VS) * VS + k * VS, 0, max - w); let n = -Math.abs(m + w / 2 - c) * 0.3;
+    for (const u of [0.25, 0.5, 0.75]) for (let e = VS / 2; e < w; e += VS) { const q = from + s * len * u; if (axis === 'x' ? below(q, y - 0.3, m + e) : below(m + e, y - 0.3, q)) n++; }
+    if (n > score) { score = n; best = m; }
+  }
+  return best;
+}
 function findSite2(recipe) {
-  const pl = game.player, p = pl.pos, mat = game.mat, soft = !HARD.has(mat), P = pondGap;
-  const near = g => Math.min(Math.abs(p.x - g.x0), Math.abs(p.x - g.x1)), inGap = g => p.x > g.x0 && p.x < g.x1;
+  const pl = game.player, p = pl.pos, f = pl.face, mat = game.mat, soft = !HARD.has(mat), Y = Math.round(p.y / VS) * VS;
   const fail = (reason, vox, more) => ({ ok: false, reason, vox, ...more });
-  const demoX = Math.round(p.x) + (pl.side < 0 ? -8 : 2), demoY = Math.round(p.y);
-  const bridged = i => game.objects.some(o => o.gap === i && o.kind === 'bridge');
-  const raft = game.objects.some(o => o.kind === 'raft'), pi = STAGE.gaps.indexOf(P);
-  const pour = vox => game.pondTaken > 0 ? { ok: true, vox, pour: true } : fail('池はもういっぱい', vox);
 
   if (recipe === 'bridge') {
-    const demo = boxVox(demoX, demoY, snapZ(4), 6, 1, 4);
-    const i = STAGE.gaps.findIndex(g => Math.abs(p.y - g.level) < 2.6 && (near(g) <= TUNE.reach || inGap(g)));
-    if (i < 0) return fail('近くに溝がない(溝のふちに近づこう)', demo);
-    const g = STAGE.gaps[i], z = g.z ?? snapZ(4), L = g.x1 - g.x0;
-    let vox = boxVox(g.x0, g.level - 1, z, L, 1, 4);
-    if (Math.abs(p.x - g.x1) < Math.abs(p.x - g.x0)) vox = boxVox(0, g.level - 1, z, L, 1, 4).map(([x, y, zz]) => [g.x1 - VS - x, y, zz]);
-    if (g === P && mat === 'water') return pour(vox);
-    if (bridged(i)) return fail('この溝にはもう橋がある', vox);
-    if (g === P && raft) return fail('水面の筏がじゃま(先に分解しよう)', vox);
-    const block = !soft && overlapHard(g.x0, g.level - 1, z, L, 1, 4);
-    return block ? fail(`${block}がじゃまで架けられない`, vox) : { ok: true, vox, gap: i, kind: 'bridge' };
+    const demo = boxVox(Math.round(p.x) + (pl.side < 0 ? -8 : 2), Y, snapZ(4), 6, 1, 4);
+    const tries = Math.abs(f.z) > Math.abs(f.x) + 0.1 ? [['z', Math.sign(f.z)], ['x', pl.side]] : [['x', pl.side]];
+    let hit = null, open = false;
+    for (const [axis, s] of tries) {
+      const g = scanGap(axis, s, axis === 'x' ? p.z : p.x, Y, TUNE.reach);
+      if (g && g.len) { hit = { axis, s, ...g }; break; }
+      if (g) open = true;
+    }
+    if (!hit) return fail(open ? `向いた先${TUNE.bridgeMax}以内に足場がない` : '向いた先に溝がない(溝のふちに近づこう)', demo);
+    const { axis, s, from, len } = hit, side = alignTo(axis, from, len, s, 4, Y), lo = s > 0 ? from : from - len;
+    let vox = axis === 'x' ? boxVox(lo, Y - 1, side, len, 1, 4) : boxVox(side, Y - 1, lo, 4, 1, len);
+    if (s < 0) vox.reverse();
+    const block = !soft && (axis === 'x' ? overlapHard(lo, Y - 1, side, len, 1, 4) : overlapHard(side, Y - 1, lo, 4, 1, len));
+    return block ? fail(`${block}がじゃまで架けられない`, vox) : { ok: true, vox, grip: axis, kind: 'bridge' };
   }
 
-  const { w, d } = RAFT, z = snapZ(d), lv = pondLevel();
-  const mid = (P.x0 + P.x1) / 2, toPond = inGap(P) || (near(P) <= TUNE.reach && Math.sign(mid - p.x) === pl.side);
-  if (toPond && p.y > lv - 2 && p.y < P.level + 3) {
-    const vox = boxVox(p.x < mid ? P.x0 : P.x1 - w, -1, z, w, 1, d), oy = { oy: lv + 0.8 };
-    if (mat === 'water') return { ...pour(vox), ...oy };
-    if (mat === 'fire') return fail('水の上では炎が消えてしまう', vox, oy);
-    if (raft) return fail('もう筏が浮かんでいる', vox, oy);
-    if (bridged(pi)) return fail('池に架けた橋がじゃま(先に分解しよう)', vox, oy);
-    return { ok: true, vox, kind: 'raft', ...oy };
+  // 板:目の前に置く。足場の切れ目が近ければ、その先へ落とす
+  const { w, d } = RAFT, s = pl.side, edge = mat === 'fire' ? null : scanGap('x', s, p.z, Y, 3);
+  let x = s > 0 ? Math.ceil((p.x + HALF + 0.1) / VS) * VS : Math.floor((p.x - HALF - 0.1) / VS) * VS - w, z = snapZ(d), y = Y;
+  const drop = edge && (s > 0 ? edge.from < x + w : edge.from > x) && !(edge.len && edge.len < w);
+  if (drop) { x = s > 0 ? edge.from : edge.from - w; z = alignTo('x', edge.from, w, s, d, Y); y = soft ? Y : Y - 1; }
+  else {
+    const lim = soft ? p.y + 0.1 : p.y + TUNE.reach, t = topUnder(x, z, w, d, lim); if (t > p.y - 1.1) y = t;
+    if (t > Y + 0.3) {                                        // 台や皿に載せる時は、はみ出さない位置へ寄せる
+      const rows = []; for (let k = 0; k < DEPTH; k += VS) rows.push(Math.abs(topUnder(x, k, w, VS, lim) - t) < 0.05 ? 1 : 0);
+      let best = -1e9; const z0 = z;
+      for (let k = Math.max(0, z0 - 4); k <= Math.min(DEPTH - d, z0 + 4); k += VS) {
+        const n = rows.slice(k / VS, (k + d) / VS).reduce((m, r) => m + r, 0) - Math.abs(k - z0) * 0.1; if (n > best) { best = n; z = k; }
+      }
+    }
   }
-  // 地面・皿・ほかの板の上。溝のふちでは溝の中へ落とす
-  let x = pl.side > 0 ? Math.ceil((p.x + HALF + 0.1) / VS) * VS : Math.floor((p.x - HALF - 0.1) / VS) * VS - w, zz = z, lim = p.y + 2.6;
-  const g = mat !== 'fire' && STAGE.gaps.find(q => q !== P && Math.min(Math.abs(p.x - q.x0), Math.abs(p.x - q.x1)) < 2.5 && Math.abs(p.y - q.level) < 2.6 && (pl.side > 0 ? p.x <= q.x0 + 0.7 && x + w > q.x0 : p.x >= q.x1 - 0.7 && x < q.x1));
-  if (g) { x = pl.side > 0 ? g.x0 : g.x1 - w; zz = THREE.MathUtils.clamp(z, 3, 4); }
-  const s = STAGE.scale.pan;
-  if (!soft && Math.abs(p.y - STAGE.scale.base) < 3 && x + w > s[0] && x < s[1] && z + d > s[2] && z < s[3]) { x = s[0] + 0.5; zz = s[2] + 0.5; lim = p.y + 8; }
-  let y = Math.round(p.y / VS) * VS;
-  const t = topUnder(x, zz, w, d, soft ? p.y + 0.1 : lim);
-  if (t > p.y - 1.1) y = t;
-  const vox = boxVox(x, 0, zz, w, 1, d), oy = { oy: y };
-  if (!soft) {
-    const block = overlapHard(x, y, zz, w, 1, d);
-    if (block) return fail(`${block}がじゃまで置けない`, vox, oy);
-  }
+  if (soft) for (let k = 0; k < 16 && solidAt(s > 0 ? x + w - 0.25 : x + 0.25, y + 0.5, z + d / 2); k++) x -= s * VS;     // 壁にめり込む分だけ手前へ
+  const vox = boxVox(x, 0, z, w, 1, d), oy = { oy: y };
+  if (!soft) { const block = overlapHard(x, y, z, w, 1, d); if (block) return fail(`${block}がじゃまで置けない`, vox, oy); }
   return { ok: true, vox, kind: 'plate', ...oy };
 }
 
 function construct2(plan, mat, recipe) {
   const p = game.player;
   p.cast = 0.4; game.mode = null; sound.build();
-  if (plan.pour) {
-    const y = Math.max(pondLevel() + 3, p.pos.y + 3);
-    for (let i = 0; i < plan.need; i++) addDrop(pondGap.x0 + 0.5 + Math.random() * (pondGap.x1 - pondGap.x0 - 1.5), y + Math.random() * 2, 0.5 + Math.random() * 11, true, Math.random() * 0.7);
-    ui.toast('水が池に注がれ、水面が上がる'); return;
-  }
   const hard = HARD.has(mat);
-  const o = new VoxObj({ name: `${MATS[mat].name}の${RECIPES[recipe].name}`, mat, vox: plan.vox, recipe, gap: plan.gap ?? null, kind: plan.kind, built: true, solid: hard, appear: hard ? 0.3 : 0.12 });
-  o.off.y = plan.oy || 0;
+  const o = new VoxObj({ name: `${MATS[mat].name}の${RECIPES[recipe].name}`, mat, vox: plan.vox, recipe, kind: plan.kind, built: true, solid: hard, appear: hard ? 0.3 : 0.12 });
+  o.off.y = plan.oy || 0; o.grip = plan.grip;
   game.objects.push(o); mapCells();
-  if (o.kind === 'raft') {
-    Object.assign(o, { afloat: true, move: { x: 0, y: 0 }, vx: 0, lonely: 0, b0: o.b });
-    if (mat !== 'wood') { o.sinkAt = 0.8; ui.toast(`${MATS[mat].name}は重い。沈んでいく…`); }
-  }
-  if (mat === 'water') ui.toast('水は形を保てず流れ落ちる');
+  if (mat === 'water') ui.toast('水は形を保てず、低い方へ流れる');
   if (mat === 'fire') for (const v of o.vox) {                // 周りに何もない炎はすぐ消える
     const y = v.y + o.off.y;
     const held = [0.1, 0.6, 1.1].some(h => solidAt(v.x + 0.25, y - h, v.z + 0.25)) || HEAT.some(([a, b, c]) => world2.hard.has(cellKey(v.x + a * VS, y + b * VS, v.z + c * VS)));
@@ -428,15 +527,17 @@ function drawReact(t) {
     dropMesh.setColorAt(n++, tmpC.set(MATS.water.color));
   }
   dropMesh.count = n; dropMesh.instanceMatrix.needsUpdate = true; if (dropMesh.instanceColor) dropMesh.instanceColor.needsUpdate = true;
-  const c = STAGE.cave, h = Math.min(pondLevel(), c.top) - c.floor;
-  caveWater.visible = h > 0.05; caveWater.scale.y = Math.max(0.05, h); caveWater.position.y = c.floor + h / 2;
+  for (const P of flow.pools) for (const q of P.rects) {
+    const h = Math.min(P.level, q.y1) - q.y0; q.mesh.visible = h > 0.05;
+    if (q.mesh.visible) { q.mesh.scale.y = h; q.mesh.position.y = q.y0 + h / 2; }
+  }
   const tree = game.objects.some(o => o.tree); for (const l of leaves) l.visible = tree;
 }
 
 // ----- 道案内 -----
 function objective2() {
   const p = game.player.pos, x = p.x, I = game.inv, W = world2, plate = RAFT.w * RAFT.d * PER;
-  const raft = game.objects.some(o => o.kind === 'raft'), low = pondTarget() < STAGE.cave.floor + 1.4;
+  const raft = game.objects.some(o => o.floating), P = poolAt(96, -10, 6), low = levelFor(P, P.amount) < STAGE.cave.floor + 1.4, full = P.level > -7;
   if (x < 38) {
     if (W.out[0]) return '石橋が炎を押しつぶした。渡って先へ';
     if (game.objects.some(o => o.hot)) return '燃えている…石橋から離れて待とう';
@@ -447,13 +548,13 @@ function objective2() {
     return I.water >= 320 ? '水はすぐ流れ落ちる。溝の上に水を架けたら…？ 板と橋、どちらなら足りる？' : '壁の下が通り道だが、炎がふさいでいる。泉の水を分解しよう';
   }
   if (p.y < -7 && x >= 102) {
-    if (I.gold >= plate) return game.pondTaken > 60 ? '金を手に入れた！ 筏に乗り、[2] 板を水で作って池に水を戻そう' : '筏で上へ';
+    if (I.gold >= plate) return !full ? '金を手に入れた！ 木の板で左の池へ戻り、水を落として昇ろう' : '筏で上へ';
     if (iceLeft() && game.objects.some(o => o.melting)) return '氷が溶けている。金塊が落ちるのを待とう';
     if (!iceLeft()) return '金塊が落ちた。分解して手に入れよう';
     return I.fire >= plate ? '氷のそばに炎の板を置いて溶かそう' : '氷を溶かす炎がいる。水を戻して上のかがり火を取りに行こう';
   }
   if (x < 102) {
-    if (I.gold >= plate) return game.pondTaken > 60 ? '筏の上で、水の板か橋を作るたびに水面が上がる' : '池を渡り、天秤のある右側へ';
+    if (I.gold >= plate) return !full ? '筏の上で、水の板か橋を作るたびに水面が上がる' : '池を渡り、天秤のある右側へ';
     if (!raft) return I.wood >= plate ? '池のふちで [2] 板を選び、木で浮かべよう' : '池の底に洞くつが見える。まず木の幹を分解して木を集めよう';
     if (low) return p.y > -7 ? '筏は池の底にある。飛び降りて乗ろう' : '筏から右の洞くつへ入ろう';
     return I.fire >= plate ? '筏に乗って右端へ。池の水を分解すると、水面ごと下がる' : 'かがり火の炎も持って行くと役に立ちそうだ。筏に乗って池の水を分解しよう';

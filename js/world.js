@@ -107,10 +107,12 @@ const goldTrim = new THREE.MeshLambertMaterial({ color: 0xe9b93c });
   for (const g of STAGE.gaps) if (g.kind === 'pit') plainBox(g.x0, g.x1, -40, -8, 0, DEPTH, dark);
 
   // 池
+  if (pondGap) {
   const pb = STAGE.pond.bottom;
   plainBox(pondGap.x0, pondGap.x1, -40, pb, 0, DEPTH, matSoil);
   pondMesh = plainBox(pondGap.x0, pondGap.x1, 0, 1, 0.02, DEPTH - 0.02,
     new THREE.MeshLambertMaterial({ color: 0x2f86ea, transparent: true, opacity: 0.72 }));
+  }
 
   // 炎の溝
   if (fireGap) {
@@ -134,7 +136,7 @@ const goldTrim = new THREE.MeshLambertMaterial({ color: 0xe9b93c });
   for (const s of STAGE.springs) for (const [a, b, c, d] of [[s.x - 1, s.x, s.z - 1, s.z + s.d + 1], [s.x + s.w, s.x + s.w + 1, s.z - 1, s.z + s.d + 1],
     [s.x, s.x + s.w, s.z - 1, s.z], [s.x, s.x + s.w, s.z + s.d, s.z + s.d + 1]]) {
     plainBox(a, b, s.y, s.y + 0.9, c, d, metal).castShadow = true;
-    addSolid(a, b, s.y, s.y + 0.9, c, d);
+    addSolid(a, b, s.y, s.y + 0.9, c, d).thin = true;
   }
 
   // ゴール
@@ -174,8 +176,8 @@ const goldTrim = new THREE.MeshLambertMaterial({ color: 0xe9b93c });
 // ----- 分解できる / 構築した物体 -----
 let nextOrder = 0;
 class VoxObj {
-  constructor({ name, mat, vox, lock = null, frozen = false, fixed = false, source = false, tree = false, recipe = null, gap = null, solid = true, built = false, kind = null, appear = 0 }) {
-    Object.assign(this, { lock, frozen, fixed, source, tree, name, mat, recipe, gap, solid, built, kind, appear });
+  constructor({ name, mat, vox, fixed = false, source = false, tree = false, recipe = null, gap = null, solid = true, built = false, kind = null, appear = 0 }) {
+    Object.assign(this, { fixed, source, tree, name, mat, recipe, gap, solid, built, kind, appear });
     this.id = nextOrder++; this.def = arguments[0]; this.vy = 0; this.hot = 0;
     this.age = 0;
     this.off = new THREE.Vector3();
@@ -277,8 +279,7 @@ function drawHazards(t, pondLevel) {
     hazardFlames.setMatrixAt(i, tmpM.compose(tmpV.set(fireGap.x0 + (x + 0.5) * VS, 3 + h / 2, (z + 0.5) * VS), NOROT, tmpS.set(VS, h, VS)));
   }
   if (fireGap) { hazardFlames.instanceMatrix.needsUpdate = true; fireLight.intensity = 130 + Math.sin(t * 11) * 20; }
-  const pb = STAGE.pond.bottom, h = pondLevel - pb;
-  pondMesh.scale.y = h; pondMesh.position.y = pb + h / 2;
+  if (pondGap) { const pb = STAGE.pond.bottom, h = pondLevel - pb; pondMesh.scale.y = h; pondMesh.position.y = pb + h / 2; }
   goalSpin.rotation.y = t * 1.5; goalSpin.position.y = STAGE.goalY + 4.5 + Math.sin(t * 2) * 0.4;
 }
 
