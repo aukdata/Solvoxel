@@ -1,6 +1,7 @@
 'use strict';
 // ===== 描画の土台・地形・ボクセルの物体・粒子・音 =====
 
+const coarse = matchMedia('(pointer: coarse)').matches;   // スマホ・タブレット
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xa9dbe6);
 scene.fog = new THREE.Fog(0xa9dbe6, 60, 130);
@@ -13,7 +14,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 scene.add(new THREE.HemisphereLight(0xf2f6ff, 0x9a8fb8, 1.9));
 const sun = new THREE.DirectionalLight(0xfff2d8, 2.5);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.setScalar(coarse ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { left: -42, right: 42, top: 32, bottom: -32, near: 1, far: 110 });
 sun.shadow.normalBias = 0.06;
 scene.add(sun, sun.target);
@@ -21,6 +22,9 @@ scene.add(sun, sun.target);
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
+  // 縦長の画面では左右が見切れないよう画角を広げ、背の低い画面では少し寄る
+  const wide = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(17)) / camera.aspect);
+  camera.fov = Math.max(innerHeight < 480 ? 31 : 36, THREE.MathUtils.radToDeg(wide));
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
@@ -91,20 +95,20 @@ let pondMesh, hazardFlames, fireLight, goalSpin;
 
 (function buildTerrain() {
   for (const [x0, x1, h] of STAGE.land) {
-    terrainBox(x0, x1, -11, h - 0.6, 0, DEPTH, matSoil, matSoil);
+    terrainBox(x0, x1, -40, h - 0.6, 0, DEPTH, matSoil, matSoil);
     terrainBox(x0, x1, h - 0.6, h, 0, DEPTH, matGrass, matGrass);
-    addSolid(x0, x1, -11, h, 0, DEPTH);
+    addSolid(x0, x1, -40, h, 0, DEPTH);
   }
   const dark = new THREE.MeshLambertMaterial({ color: 0x2b2344 });
-  for (const g of STAGE.gaps) if (g.kind === 'pit') plainBox(g.x0, g.x1, -11, -8, 0, DEPTH, dark);
+  for (const g of STAGE.gaps) if (g.kind === 'pit') plainBox(g.x0, g.x1, -40, -8, 0, DEPTH, dark);
 
   // 池
-  plainBox(pondGap.x0, pondGap.x1, -11, -6, 0, DEPTH, matSoil);
+  plainBox(pondGap.x0, pondGap.x1, -40, -6, 0, DEPTH, matSoil);
   pondMesh = plainBox(pondGap.x0, pondGap.x1, -6, -0.6, 0.02, DEPTH - 0.02,
     new THREE.MeshLambertMaterial({ color: 0x2f86ea, transparent: true, opacity: 0.72 }));
 
   // 炎の溝
-  plainBox(fireGap.x0, fireGap.x1, -11, 3, 0, DEPTH, new THREE.MeshBasicMaterial({ color: 0x7a1410 }));
+  plainBox(fireGap.x0, fireGap.x1, -40, 3, 0, DEPTH, new THREE.MeshBasicMaterial({ color: 0x7a1410 }));
   hazardFlames = new THREE.InstancedMesh(cubeGeo, voxMat.fire, HAZ);
   hazardFlames.frustumCulled = false;
   for (let i = 0; i < HAZ; i++) hazardFlames.setColorAt(i, tmpC.set(0xc25a10).offsetHSL(0, 0, (hash(i, 5, 1) - 0.5) * 0.12));
@@ -148,7 +152,7 @@ let pondMesh, hazardFlames, fireLight, goalSpin;
     bush.setColorAt(i, tmpC.set(c).offsetHSL(0, 0, (hash(x, y, 9) - 0.5) * 0.08));
   });
   bush.receiveShadow = true; bush.frustumCulled = false; scene.add(bush);
-  for (const [x0, x1, h] of STAGE.land) terrainBox(x0, x1, -11, h, -2, 0, matGrass, matSoil);
+  for (const [x0, x1, h] of STAGE.land) terrainBox(x0, x1, -40, h, -2, 0, matGrass, matSoil);
 
   const hill = new THREE.MeshLambertMaterial({ color: 0x9fd3b4 }), cloud = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x8899aa });
   for (let i = 0; i < 26; i++) {
@@ -275,7 +279,7 @@ function drawHazards(t, pondLevel) {
 // ----- 効果音(合成) -----
 const sound = {
   ctx: null, on: true,
-  unlock() { try { if (!this.ctx) this.ctx = new AudioContext(); if (this.ctx.state === 'suspended') this.ctx.resume(); } catch { /* 音なしで続行 */ } },
+  unlock() { try { if (!this.ctx) this.ctx = new AudioContext(); if (this.ctx.state !== 'running') this.ctx.resume(); } catch { /* 音なしで続行 */ } },
   tone(f, dur, type = 'square', vol = 0.05, slide = 1, at = 0) {
     if (!this.ctx || !this.on) return;
     const t = this.ctx.currentTime + at, o = this.ctx.createOscillator(), g = this.ctx.createGain();

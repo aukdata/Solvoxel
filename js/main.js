@@ -1,7 +1,7 @@
 'use strict';
 // ===== 入力・ゲーム進行・メインループ =====
 
-const input = { x: 0, z: 0, jump: false, jumpHeld: false, keys: new Set() };
+const input = { x: 0, z: 0, jump: false, jumpHeld: false, stick: null, touchJump: false, keys: new Set() };
 let resetArmed = 0;
 
 function resetGame() {
@@ -22,28 +22,79 @@ addEventListener('keydown', e => {
   sound.unlock();
   input.keys.add(c);
   if (e.repeat) return;
-  if (c === 'KeyM') { sound.on = !sound.on; ui.toast(sound.on ? '音 オン' : '音 オフ'); return; }
-  if (c === 'KeyH') { $('keys').hidden = !$('keys').hidden; return; }
-  if (c === 'KeyR') {
+  document.body.classList.remove('touch');
+  if (c === 'KeyM') act('sound');
+  else if (c === 'KeyH') $('keys').hidden = !$('keys').hidden;
+  else if (c === 'KeyR') act('reset');
+  else if (c === 'Space') act('jump');
+  else if (c === 'KeyE') act('break');
+  else if (c === 'KeyF' || c === 'Enter') act('build');
+  else if (c === 'KeyX' || c === 'Escape') act('cancel');
+  else if (c === 'KeyQ') act('mat', MAT_ORDER[(MAT_ORDER.indexOf(game.mat) + (e.shiftKey ? 3 : 1)) % 4]);
+  else if (/^(Digit|Numpad)[123]$/.test(c)) act('recipe', RECIPE_ORDER[c.slice(-1) - 1]);
+});
+
+// キーボードとタッチで共通の操作
+function act(name, arg) {
+  if (name === 'sound') { sound.on = !sound.on; $('tSound').classList.toggle('mute', !sound.on); ui.toast(sound.on ? '音 オン' : '音 オフ'); return; }
+  if (name === 'reset') {
     if (game.cleared || resetArmed > 0) { resetArmed = 0; resetGame(); ui.toast('最初からやり直し'); }
-    else { resetArmed = 2; ui.toast('もう一度 [R] で最初からやり直す', 'ng', 2000); }
+    else { resetArmed = 2; ui.toast(isTouch() ? 'もう一度押すと最初からやり直す' : 'もう一度 [R] で最初からやり直す', 'ng', 2000); }
     return;
   }
   if (game.cleared || game.respawning) return;
-  if (c === 'Space') input.jump = true;
-  else if (c === 'KeyE') decompose();
-  else if (c === 'KeyF' || c === 'Enter') construct();
-  else if (c === 'KeyX' || c === 'Escape') game.mode = null;
-  else if (c === 'KeyQ') { game.mat = MAT_ORDER[(MAT_ORDER.indexOf(game.mat) + (e.shiftKey ? 3 : 1)) % 4]; }
-  else if (/^(Digit|Numpad)[123]$/.test(c)) {
-    const r = RECIPE_ORDER[c.slice(-1) - 1];
-    if (!game.known[r]) { ui.toast('まだ覚えていない。実物を分解すると覚えられる', 'ng'); sound.no(); }
-    else game.mode = game.mode === r ? null : r;
+  if (name === 'jump') input.jump = true;
+  else if (name === 'break') decompose();
+  else if (name === 'build') construct();
+  else if (name === 'cancel') game.mode = null;
+  else if (name === 'mat') game.mat = arg;
+  else if (name === 'recipe') {
+    if (!game.known[arg]) { ui.toast('まだ覚えていない。実物を分解すると覚えられる', 'ng'); sound.no(); }
+    else game.mode = game.mode === arg ? null : arg;
   }
   refreshAim();                 // 同じフレーム内の連続入力でも正しく判定する
-});
+}
+
 addEventListener('keyup', e => input.keys.delete(e.code));
-addEventListener('blur', () => input.keys.clear());
+addEventListener('blur', () => { input.keys.clear(); releaseStick(); input.touchJump = false; });
+
+// ----- タッチ操作 -----
+if (coarse) document.body.classList.add('touch');
+addEventListener('pointerdown', e => { sound.unlock(); if (e.pointerType === 'touch') document.body.classList.add('touch'); }, true);
+addEventListener('pointerup', () => sound.unlock(), true);   // iOSは指を離した時だけ音を許可する
+for (const t of ['touchmove', 'gesturestart', 'dblclick', 'contextmenu']) document.addEventListener(t, e => e.preventDefault(), { passive: false });
+
+const STICK_R = 48;
+function releaseStick() {
+  input.stick = null; $('stick').removeAttribute('style'); $('stick').firstChild.removeAttribute('style');
+}
+$('pad').addEventListener('pointerdown', e => {       // 触れた所がスティックの中心になる
+  if (input.stick) return;
+  $('pad').setPointerCapture(e.pointerId);
+  input.stick = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, z: 0 };
+  const r = $('pad').getBoundingClientRect();
+  $('stick').style.left = e.clientX - r.left + 'px'; $('stick').style.bottom = r.bottom - e.clientY + 'px';
+});
+$('pad').addEventListener('pointermove', e => {
+  const s = input.stick; if (!s || s.id !== e.pointerId) return;
+  let dx = (e.clientX - s.ox) / STICK_R, dy = (e.clientY - s.oy) / STICK_R; const n = Math.hypot(dx, dy);
+  if (n > 1) { dx /= n; dy /= n; }
+  $('stick').firstChild.style.transform = `translate(${dx * STICK_R}px,${dy * STICK_R}px)`;
+  s.x = n < 0.2 ? 0 : dx; s.z = n < 0.2 ? 0 : dy;
+  if (n >= 0.7) { const k = 1 / Math.hypot(dx, dy); s.x = dx * k; s.z = dy * k; }   // 7割倒せば全速
+});
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) $('pad').addEventListener(t, e => { if (input.stick && input.stick.id === e.pointerId) releaseStick(); });
+
+const onPress = (id, f) => $(id).addEventListener('pointerdown', e => { e.preventDefault(); f(e); });
+onPress('tJump', e => { $('tJump').setPointerCapture(e.pointerId); input.touchJump = true; act('jump'); });
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) $('tJump').addEventListener(t, () => { input.touchJump = false; });
+onPress('tAct', () => act(game.plan ? 'build' : 'break'));
+onPress('tCancel', () => act('cancel'));
+onPress('tSound', () => act('sound'));
+onPress('tReset', () => act('reset'));
+onPress('mats', e => { const m = e.target.closest('.mat'); if (m) act('mat', m.id.slice(2)); });
+onPress('recipes', e => { const r = e.target.closest('.rec'); if (r) act('recipe', r.id.slice(2)); });
+$('clear').addEventListener('click', e => { if (e.target.id === 'again') act('reset'); });
 
 function refreshAim() { game.target = findTarget(); game.plan = planBuild(); }
 
@@ -64,9 +115,9 @@ function tick(dt) {
     if (game.respawning <= 0) game.respawning = 0; else return;
   }
   const k = input.keys, d = (...c) => c.some(q => k.has(q)) ? 1 : 0, stop = game.cleared;
-  input.x = stop ? 0 : d('KeyD', 'ArrowRight') - d('KeyA', 'ArrowLeft');
-  input.z = stop ? 0 : d('KeyS', 'ArrowDown') - d('KeyW', 'ArrowUp');
-  input.jumpHeld = k.has('Space');
+  input.x = stop ? 0 : d('KeyD', 'ArrowRight') - d('KeyA', 'ArrowLeft') + (input.stick ? input.stick.x : 0);
+  input.z = stop ? 0 : d('KeyS', 'ArrowDown') - d('KeyW', 'ArrowUp') + (input.stick ? input.stick.z : 0);
+  input.jumpHeld = k.has('Space') || input.touchJump;
   pl.tick(dt, input);
 
   if (p.x > fireGap.x0 && p.x < fireGap.x1 && p.y < fireGap.level - 1.6 && p.y > 2) respawn('炎の溝に落ちた！ ふちから再開');
@@ -83,8 +134,8 @@ function tick(dt) {
 const cam = { x: 0, y: 0, z: 6, back: 0 };
 let snapCamera = true;
 function moveCamera(dt) {
-  const p = game.player.pos, k = snapCamera ? 1 : 1 - Math.exp(-dt * 5);
-  cam.x += (THREE.MathUtils.clamp(p.x + 3, 14, STAGE.end - 12) - cam.x) * k;
+  const tall = camera.aspect < 1, p = game.player.pos, k = snapCamera ? 1 : 1 - Math.exp(-dt * 5);
+  cam.x += (THREE.MathUtils.clamp(p.x + (tall ? 2 : 3), tall ? 7 : 14, STAGE.end - (tall ? 5 : 12)) - cam.x) * k;
   const base = game.player.grounded ? p.y : Math.max(Math.min(p.y, cam.y), 0);
   cam.y += (Math.max(0, base) - cam.y) * (snapCamera ? 1 : 1 - Math.exp(-dt * 3.5));
   cam.z += (6 + (p.z - 6) * 0.25 - cam.z) * k;

@@ -3,10 +3,45 @@
 const $ = id => document.getElementById(id);
 const matIcon = m => `<i style="background:${MATS[m].css}">${MATS[m].name}</i>`;
 
+const isTouch = () => document.body.classList.contains('touch');
+const plainKeys = s => isTouch() ? s.replace(/ ?\[(\d|F)\] ?(で)?/g, '') : s;   // タッチではキー名を省く
+
+// ----- 題名ロゴ:ドット文字をボクセル風に描き、右端は粒にほどける -----
+function drawLogo() {
+  const F = {
+    S: '01111110 11111111 11000011 11000000 11111110 01111111 00000011 00000011 11000011 11111111 01111110',
+    o: '01111110 11111111 11000011 11000011 11000011 11000011 11111111 01111110',
+    l: '11 11 11 11 11 11 11 11 11 11 11',
+    v: '11000011 11000011 11000011 11100111 01100110 01111110 00111100 00011000',
+    x: '11000011 11100111 01111110 00111100 00111100 01111110 11100111 11000011',
+    e: '01111110 11111111 11000011 11111111 11111111 11000000 11111111 01111110',
+  };
+  const cells = []; let cx = 1;
+  for (const ch of 'Solvoxel') {
+    const rows = F[ch].split(' ');
+    rows.forEach((r, y) => [...r].forEach((b, x) => b === '1' && cells.push([cx + x, y + 12 - rows.length, '#fbf6ea', 1])));
+    cx += rows[0].length + 2;
+  }
+  [[-0.6, 10.2, 'wood', .95], [0.3, 7.6, 'fire', .9], [1.7, 9, 'stone', .8], [1.9, 5.6, 'water', .8], [3.4, 6.9, 'wood', .7], [3.7, 3.6, 'fire', .6], [5.3, 4.6, 'water', .5], [5.6, 1.9, 'stone', .4]]
+    .forEach(([x, y, m, k]) => cells.push([cx + x, y, MATS[m].css, k]));
+  const U = 16, c = $('title'), g = c.getContext('2d');
+  c.width = (cx + 8) * U; c.height = 14 * U;
+  const put = (x, y, k, d, col, o = 0) => { g.fillStyle = col; g.fillRect((x + (1 - k) / 2) * U + d - o, (y + (1 - k) / 2) * U + d - o, k * U + o * 2, k * U + o * 2); };
+  for (const [x, y, , k] of cells) for (let d = 0; d <= (k < 1 ? 8 * k : 14); d += 2) put(x, y, k, d, '#2a2140', k < 1 ? 4 * k : 7);   // 縁取りと奥行き
+  for (const [x, y, , k] of cells) for (let d = 1; d <= (k < 1 ? 5 * k : 8); d++) put(x, y, k, d, '#8f7fc0');
+  for (const [x, y, col, k] of cells) {
+    put(x, y, k, 0, col);
+    const X = (x + (1 - k) / 2) * U, Y = (y + (1 - k) / 2) * U, s = k * U;
+    g.fillStyle = 'rgba(42,33,64,.2)'; g.fillRect(X + s - 2, Y, 2, s); g.fillRect(X, Y + s - 2, s, 2);
+    g.fillStyle = 'rgba(255,255,255,.45)'; g.fillRect(X, Y, s, 2); g.fillRect(X, Y, 2, s);
+  }
+}
+
 const ui = {
   cache: {},
   set(id, html) { if (this.cache[id] !== html) { this.cache[id] = html; $(id).innerHTML = html; } },
   init() {
+    drawLogo();
     $('mats').innerHTML = MAT_ORDER.map(m => `<div class="mat" id="m-${m}">${matIcon(m)}<b></b></div>`).join('');
     $('recipes').innerHTML = RECIPE_ORDER.map(r => `<div class="rec" id="r-${r}"></div>`).join('');
   },
@@ -20,7 +55,7 @@ const ui = {
     setTimeout(() => d.remove(), ms);
   },
   learned(r) {
-    this.toast(`レシピ「${RECIPES[r].name}」を覚えた！ [${RECIPES[r].key}] で選べる`, 'learn', 4200);
+    this.toast(`レシピ「${RECIPES[r].name}」を覚えた！ ${isTouch() ? '左上から選べる' : `[${RECIPES[r].key}] で選べる`}`, 'learn', 4200);
     $('r-' + r).classList.add('new');
   },
   update() {
@@ -42,7 +77,7 @@ const ui = {
       const M = MATS[game.mat], pct = plan.need ? Math.min(100, plan.have / plan.need * 100) : 0;
       this.set('build', `<h2>${M.name}の${RECIPES[game.mode].name}<small>${M.name}：${M.trait}</small></h2>
         <div class="bar"><i style="width:${pct}%;background:${M.css}"></i></div>
-        <div><span class="cnt">必要 ${plan.need ?? '－'}　／　所持 ${plan.have}</span>　${plan.ok ? '<span class="good">構築できる</span>' : `<span class="why">${plan.reason}</span>`}</div>
+        <div><span class="cnt">必要 ${plan.need ?? '－'}　／　所持 ${plan.have}</span>${plan.ok ? '<span class="good">構築できる</span>' : `<span class="why">${plan.reason}</span>`}</div>
         <div class="help"><kbd>F</kbd> 構築　<kbd>Q</kbd> 素材切り替え　<kbd>X</kbd> キャンセル</div>`);
     }
     const t = game.target, el = $('target');
@@ -57,17 +92,21 @@ const ui = {
       el.style.transform = `translate(${x}px,${y}px) translate(-50%,8px)`;
     }
     this.set('zone', STAGE.zones[game.zone][1]);
-    this.set('goalText', objective());
+    this.set('goalText', plainKeys(objective()));
+    const act = $('tAct');
+    act.textContent = plan ? '構築' : '分解';
+    act.className = plan ? (plan.ok ? 'on' : 'ng') : t ? 'on' : '';
+    $('tCancel').hidden = !plan;
   },
   clear() {
     const s = game.stats, f = t => `${Math.floor(t / 60)}分${String(Math.floor(t % 60)).padStart(2, '0')}秒`;
     const name = m => m ? MATS[m].name : '－';
     $('clear').hidden = false;
-    $('clear').innerHTML = `<h1>コースクリア！</h1><p>ソルボクセル　クリアタイム ${f(game.time)}</p><table>
+    $('clear').innerHTML = `<h1>コースクリア！</h1><p>Solvoxel　クリアタイム ${f(game.time)}</p><table>
       ${STAGE.zones.map((z, i) => `<tr><td>${z[1]}</td><td>${f(s.zoneTime[i])}</td></tr>`).join('')}
       <tr><td>分解 / 構築 / 落下</td><td>${s.broken}回 / ${s.built}回 / ${s.falls}回</td></tr>
-      <tr><td>階段に使った素材 / 最後の橋に使った素材</td><td>${name(s.stairs)} / ${name(s.lastBridge)}</td></tr></table>
-      <p style="margin:16px 0 0"><kbd>R</kbd> もう一度遊ぶ</p>`;
+      <tr><td>階段 / 最後の橋の素材</td><td>${name(s.stairs)} / ${name(s.lastBridge)}</td></tr></table>
+      <p style="margin:16px 0 0"><button id="again">もう一度遊ぶ</button>　<kbd>R</kbd></p>`;
   },
 };
 

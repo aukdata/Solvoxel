@@ -2,14 +2,18 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ソルボクセル（Solvoxel）</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Solvoxel">
+<title>Solvoxel</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <canvas id="view"></canvas>
 <div id="hud">
+  <div id="pad"><div id="stick"><i></i></div></div>
   <section id="mats" aria-label="所持素材"></section>
   <section id="recipes" aria-label="覚えたレシピ"></section>
   <div id="objective"><b id="zone"></b><span id="goalText"></span></div>
@@ -23,19 +27,26 @@
     <div><kbd>R</kbd>2回 リセット</div>
     <div><kbd>H</kbd> 操作表示　<kbd>M</kbd> 音</div>
   </section>
+  <div id="touch">
+    <button id="tJump">ジャンプ</button>
+    <button id="tAct">分解</button>
+    <button id="tCancel" hidden>やめる</button>
+    <button id="tSound">音</button>
+    <button id="tReset">最初から</button>
+  </div>
   <section id="build" hidden></section>
   <div id="target" hidden></div>
-  <div id="title"><b>ソルボクセル</b><span>Solvoxel</span></div>
+  <canvas id="title" role="img" aria-label="Solvoxel"></canvas>
   <div id="toasts" aria-live="polite"></div>
   <div id="fade"></div>
   <section id="clear" hidden></section>
 </div>
 <script src="js/lib/three.min.js"></script>
-<script src="js/config.js"></script>
-<script src="js/world.js"></script>
-<script src="js/player.js"></script>
-<script src="js/build.js"></script>
-<script src="js/ui.js"></script>
-<script src="js/main.js"></script>
+<script src="js/config.js?v=2"></script>
+<script src="js/world.js?v=2"></script>
+<script src="js/player.js?v=2"></script>
+<script src="js/build.js?v=2"></script>
+<script src="js/ui.js?v=2"></script>
+<script src="js/main.js?v=2"></script>
 </body>
 </html>

@@ -59,7 +59,8 @@ class Player {
       const m = this.ground.move; if (m) { p.x += m.x; p.y += m.y; }
     }
     let ix = input.x, iz = input.z; const n = Math.hypot(ix, iz);
-    if (n > 0) { ix /= n; iz /= n; this.face.x = ix; this.face.z = iz; this.walk += dt * 13; }
+    if (n > 0) { this.face.x = ix / n; this.face.z = iz / n; this.walk += dt * 13 * Math.min(1, n); }
+    if (n > 1) { ix /= n; iz /= n; }                    // スティックを浅く倒すとゆっくり歩く
     this.moving = n > 0;
     this.tryMove((ix * TUNE.speed + (this.grounded ? 0 : this.carry)) * dt, 0);
     this.tryMove(0, iz * TUNE.speed * dt);
