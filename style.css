@@ -72,7 +72,8 @@ kbd{display:inline-block;min-width:1.7em;padding:0 .4em;margin-right:3px;text-al
 #clear td:last-child{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
 #mats,#recipes{pointer-events:auto;cursor:pointer}
 button{font:inherit;color:inherit;border:0;padding:0;pointer-events:auto;touch-action:none}
-#again{padding:8px 24px;border-radius:8px;background:var(--gold);color:var(--ink);font-weight:700;cursor:pointer}
+#again.sub{background:none;color:inherit;border:1px solid var(--line);padding:6px 18px;font-weight:400}
+#again,#resume{padding:8px 24px;border-radius:8px;background:var(--gold);color:var(--ink);font-weight:700;cursor:pointer}
 @media(max-width:1000px){body:not(.touch) #objective{top:auto;bottom:16px;max-width:70vw}body:not(.touch) #build{bottom:100px}#keys{font-size:12px}}
 
 /* ----- タッチ操作 ----- */

@@ -11,7 +11,7 @@ function resetGame() {
     mat: 'wood', time: 0, cleared: false, over: false, respawning: 0, zone: 0,
     stats: { broken: 0, built: 0, falls: 0, zoneTime: [0, 0, 0, 0], stairs: null, lastBridge: null } });
   game.objects = STAGE.objects().map(o => new VoxObj(o));
-  resetReact();
+  resetReact(); clearRewind();
   game.player.reset(); ui.reset(); $('fade').classList.remove('on');
   snapCamera = true;
 }
@@ -21,12 +21,12 @@ addEventListener('keydown', e => {
   const c = e.code;
   if (/^(Arrow|Space|Tab)/.test(c)) e.preventDefault();
   sound.unlock();
-  input.keys.add(c);
   if (e.repeat) return;
+  input.keys.add(c);
   document.body.classList.remove('touch');
   if (c === 'KeyM') act('sound');
   else if (c === 'KeyH') $('keys').hidden = !$('keys').hidden;
-  else if (c === 'KeyR') act('reset');
+  else if (c === 'KeyR') act(game.over ? 'resume' : 'reset');
   else if (c === 'Space') act('jump');
   else if (c === 'KeyE') act('break');
   else if (c === 'KeyF' || c === 'Enter') act('build');
@@ -38,6 +38,7 @@ addEventListener('keydown', e => {
 // キーボードとタッチで共通の操作
 function act(name, arg) {
   if (name === 'sound') { sound.on = !sound.on; $('tSound').classList.toggle('mute', !sound.on); ui.toast(sound.on ? '音 オン' : '音 オフ'); return; }
+  if (name === 'resume') { resume(); return; }
   if (name === 'reset') {
     if (game.cleared || game.over || resetArmed > 0) { resetArmed = 0; resetGame(); ui.toast('最初からやり直し'); }
     else { resetArmed = 2; ui.toast(isTouch() ? 'もう一度押すと最初からやり直す' : 'もう一度 [R] で最初からやり直す', 'ng', 2000); }
@@ -95,16 +96,18 @@ onPress('tSound', () => act('sound'));
 onPress('tReset', () => act('reset'));
 onPress('mats', e => { const m = e.target.closest('.mat'); if (m) act('mat', m.id.slice(2)); });
 onPress('recipes', e => { const r = e.target.closest('.rec'); if (r) act('recipe', r.id.slice(2)); });
-$('clear').addEventListener('click', e => { if (e.target.id === 'again') act('reset'); });
+$('clear').addEventListener('click', e => { if (e.target.id === 'again') act('reset'); else if (e.target.id === 'resume') act('resume'); });
 
 function refreshAim() { game.target = findTarget(); game.plan = planBuild(); }
 
 function respawn(msg) {
+  if (game.trial) { game.failed = true; return; }
   if (game.respawning) return;
   game.respawning = 0.6; game.stats.falls++; game.mode = null; sound.splash(); ui.toast(msg); $('fade').classList.add('on');
 }
 
 function gameOver() {                                         // 炎に触れたら終わり
+  if (game.trial) { game.failed = true; return; }
   if (game.over || game.cleared) return;
   game.over = true; game.mode = null; game.player.moving = false; sound.over(); ui.over();
 }
@@ -129,6 +132,8 @@ function tick(dt) {
 
   if (reactHazard(p)) { if (game.over) return; }                // 炎に触れたか、水に沈んだ
   else if (p.y < pl.safe.y - 7 && !below(p.x, p.y + 0.3, p.z)) respawn('溝に落ちた！ ふちから再開');
+
+  if (!game.cleared && !game.respawning) tickRewind(dt);
 
   let z = 0; STAGE.zones.forEach(([x], i) => { if (p.x >= x) z = i; });
   if (STAGE.cave && p.y < STAGE.cave.top) z = Math.min(z, 2);     // 洞くつは池の区間

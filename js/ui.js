@@ -50,6 +50,7 @@ const ui = {
   reset() { $('toasts').innerHTML = ''; $('clear').hidden = true; for (const r of RECIPE_ORDER) $('r-' + r).classList.remove('new'); },
   bump(m) { const e = $('m-' + m); e.classList.remove('bump'); void e.offsetWidth; e.classList.add('bump'); },
   toast(text, cls = '', ms = 2400) {
+    if (game.trial) return;
     const box = $('toasts');
     for (const c of [...box.children]) if (c.textContent === text) c.remove();
     while (box.children.length > 2) box.firstChild.remove();
@@ -104,9 +105,11 @@ const ui = {
     $('tCancel').hidden = !plan;
   },
   over() {
+    $('toasts').innerHTML = '';
     $('clear').hidden = false;
     $('clear').innerHTML = `<h1>ゲームオーバー</h1><p>炎に触れてしまった</p>
-      <p style="margin:16px 0 0"><button id="again">最初からやり直す</button>　<kbd>R</kbd></p><div class="stages">${stageLinks()}</div>`;
+      <p style="margin:16px 0 0"><button id="resume">直前からやり直す</button>　<kbd>R</kbd></p>
+      <p style="margin:12px 0 0"><button id="again" class="sub">最初から</button></p><div class="stages">${stageLinks()}</div>`;
   },
   clear() {
     const s = game.stats, f = t => `${Math.floor(t / 60)}分${String(Math.floor(t % 60)).padStart(2, '0')}秒`;

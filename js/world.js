@@ -257,7 +257,7 @@ const sound = {
   ctx: null, on: true,
   unlock() { try { if (!this.ctx) this.ctx = new AudioContext(); if (this.ctx.state !== 'running') this.ctx.resume(); } catch { /* 音なしで続行 */ } },
   tone(f, dur, type = 'square', vol = 0.05, slide = 1, at = 0) {
-    if (!this.ctx || !this.on) return;
+    if (!this.ctx || !this.on || game.trial) return;
     const t = this.ctx.currentTime + at, o = this.ctx.createOscillator(), g = this.ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * slide, t + dur);
     g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
